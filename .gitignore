@@ -6,5 +6,6 @@ build/
 **/__pycache__/
 tools/audio/.build/
 assets/textures/backdrop_night_src.jpg
+assets/textures/backdrop_night_src.jpg.import
 *.pyc
 .DS_Store

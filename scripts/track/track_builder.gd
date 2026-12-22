@@ -1,10 +1,9 @@
 class_name TrackBuilder
 extends Node3D
-## Builds the 3D track meshes, pit lane, animated pit crew, grandstands, billboards,
+## Builds the 3D track meshes, dedicated pit lane, grandstands, billboards,
 ## trackside scenery, lighting, sky dome, searchlights and fireworks for a BakedTrack.
 
 var track: TrackData.BakedTrack
-var pit_crew: PitCrew
 var sky_cylinder: MeshInstance3D
 var start_lights: Array[StandardMaterial3D] = []
 var crowd_mats: Array[StandardMaterial3D] = []
@@ -372,26 +371,32 @@ func _build_pit_lane(suit_color: Color) -> void:
 		box.transform = _frame_at(d, g_lat, 2.3)
 		add_child(box)
 
-	# Yellow highlighted Player Pit Box + animated PitCrew
+	# Yellow highlighted Player Pit Box with checkered border (no crew figures)
 	var pb := track.sample(track.pit_box_s)
 	var pb_lat := track.pit_lane_center(track.pit_box_s)
+	var border := MeshInstance3D.new()
+	var br_m := BoxMesh.new()
+	br_m.size = Vector3(4.8, 0.06, 9.8)
+	border.mesh = br_m
+	var mat_chk := StandardMaterial3D.new()
+	mat_chk.albedo_texture = Game.tex("checker.png", true)
+	mat_chk.uv1_scale = Vector3(3.0, 2.0, 1.0)
+	border.material_override = mat_chk
+	border.transform = _frame_at(pb, pb_lat, 0.04)
+	add_child(border)
+
 	var pad := MeshInstance3D.new()
 	var pm := BoxMesh.new()
-	pm.size = Vector3(4.2, 0.08, 9.0)
+	pm.size = Vector3(3.8, 0.08, 8.6)
 	pad.mesh = pm
 	var mat_pad := StandardMaterial3D.new()
 	mat_pad.albedo_color = Color(1.0, 0.82, 0.05)
 	mat_pad.emission_enabled = true
 	mat_pad.emission = Color(1.0, 0.72, 0.0)
-	mat_pad.emission_energy_multiplier = 0.5
+	mat_pad.emission_energy_multiplier = 0.45
 	pad.material_override = mat_pad
 	pad.transform = _frame_at(pb, pb_lat, 0.05)
 	add_child(pad)
-
-	pit_crew = PitCrew.new()
-	pit_crew.build(suit_color)
-	pit_crew.transform = _frame_at(pb, pb_lat, 0.05)
-	add_child(pit_crew)
 
 	# "PIT IN" bright sign at pit entry
 	var pe := track.sample(track.pit_start + 12.0)

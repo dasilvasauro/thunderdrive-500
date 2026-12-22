@@ -167,7 +167,7 @@ func try_shift(dir: int) -> void:
 	shifted.emit(gear)
 
 
-func step_physics(delta: float, all_cars: Array[CarController], player_car: CarController, pit_crew: PitCrew) -> void:
+func step_physics(delta: float, all_cars: Array[CarController], player_car: CarController) -> void:
 	if eliminated:
 		speed = move_toward(speed, 0.0, delta * 35.0)
 		_sync_transform(delta, 0.0, true, 0.0)
@@ -203,7 +203,7 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 
 	# 2. Pit stop state machine (player)
 	if in_pit:
-		_step_pit(delta, pit_crew)
+		_step_pit(delta)
 		return
 
 	# 3. Gather inputs (Player vs AI)
@@ -372,7 +372,7 @@ func _enter_pit() -> void:
 	pit_started.emit()
 
 
-func _step_pit(delta: float, pit_crew: PitCrew) -> void:
+func _step_pit(delta: float) -> void:
 	var target_lat := track.pit_lane_center(s)
 	var lift := 0.0
 	match pit_state:
@@ -392,19 +392,15 @@ func _step_pit(delta: float, pit_crew: PitCrew) -> void:
 				speed = 0.0
 				pit_state = 2
 				pit_timer = 0.0
-				if pit_crew:
-					pit_crew.start_service()
 				Audio.sfx("jack", -1.0)
 				Haptics.pulse(70, 0.85, 4)
 		2: # Rapid 2.2s Daytona pit service!
 			pit_timer += delta
 			var dur := 2.2
 			var t := clampf(pit_timer / dur, 0.0, 1.0)
-			if pit_crew:
-				pit_crew.update_service(t, delta)
 			# Car lifts on jack between 0.18 and 0.78
 			if t > 0.18 and t < 0.78:
-				lift = 0.28
+				lift = 0.24
 				if absf(t - 0.28) < delta * 1.1 or absf(t - 0.55) < delta * 1.1:
 					Audio.sfx("air_wrench", -2.0, randf_range(0.95, 1.08))
 					Haptics.air_wrench()
@@ -428,8 +424,6 @@ func _step_pit(delta: float, pit_crew: PitCrew) -> void:
 				in_pit = false
 				pit_state = 0
 				gear = 3
-				if pit_crew:
-					pit_crew.stop_service()
 	rpm = clampf(0.25 + speed / 80.0, 0.22, 0.9)
 	_sync_transform(delta, 0.0, pit_state == 2, lift)
 	if is_player:

@@ -1,54 +1,55 @@
 class_name CarsData
 ## Car specs, rivals, driver names and livery definitions.
 
-# model: 0 STALLION coupe, 1 VIPER wedge, 2 BRUISER fastback, 3 PHANTOM sleek
+# ALL cars share the exact sculpted Daytona USA stock-car geometry (model 0);
+# they differ in performance tuning and liveries (Rivals get standout paint jobs).
 const CARS := [
-	{"name": "STALLION GT", "model": 0, "desc": "BALANCED STOCK CAR",
+	{"name": "STALLION #41", "model": 0, "desc": "CLASSIC BALANCED",
 	 "top": 318.0, "accel": 1.0, "grip": 1.0, "handling": 1.0, "mass": 1.0,
 	 "bars": [3, 3, 3, 3]},
-	{"name": "VIPER X", "model": 1, "desc": "TOP SPEED MONSTER",
+	{"name": "SCORPIO #77", "model": 0, "desc": "TOP SPEED SPEC",
 	 "top": 333.0, "accel": 0.92, "grip": 0.93, "handling": 0.94, "mass": 0.95,
 	 "bars": [5, 2, 2, 3]},
-	{"name": "BRUISER 427", "model": 2, "desc": "BRUTAL TORQUE + HEAVY",
+	{"name": "THUNDER #42", "model": 0, "desc": "BRUTAL TORQUE",
 	 "top": 313.0, "accel": 1.16, "grip": 0.97, "handling": 0.9, "mass": 1.3,
 	 "bars": [2, 5, 3, 2]},
-	{"name": "PHANTOM RS", "model": 3, "desc": "CORNER CARVER",
+	{"name": "PHANTOM #01", "model": 0, "desc": "CORNER MASTER",
 	 "top": 314.0, "accel": 1.02, "grip": 1.1, "handling": 1.14, "mass": 0.9,
 	 "bars": [3, 3, 5, 5]},
 ]
 
 const PALETTE := [
-	Color("e01818"), Color("ffd800"), Color("1848e0"), Color("10a838"), Color("ff7a00"),
-	Color("f0f0f0"), Color("181818"), Color("8a18d0"), Color("00c8e8"), Color("ff3c9c"),
-	Color("a0a0b0"), Color("7a1010"), Color("004a20"), Color("0a1a60"), Color("c8ff00"),
+	Color("e61c1c"), Color("ffd800"), Color("1444e8"), Color("10a838"), Color("ff7a00"),
+	Color("f2f4f8"), Color("181a22"), Color("8a18d0"), Color("00c8e8"), Color("ff3c9c"),
+	Color("b6bac6"), Color("7a1010"), Color("004a20"), Color("0a1a60"), Color("c8ff00"),
 	Color("ffb070"),
 ]
 
 # Player liveries: 4 per car  [c1, c2, c3, pattern, number, sponsor, sponsor2]
 const PLAYER_LIVERIES := [
-	[[0, 1, 2, 1, 41, 0, 5], [2, 5, 0, 5, 24, 3, 6], [6, 4, 1, 3, 3, 15, 1], [5, 0, 13, 4, 11, 10, 8]],
-	[[1, 6, 0, 7, 77, 4, 0], [8, 13, 5, 2, 9, 7, 9], [9, 6, 5, 3, 69, 14, 2], [3, 1, 6, 6, 20, 1, 11]],
-	[[4, 6, 5, 2, 42, 12, 3], [11, 1, 5, 7, 88, 2, 13], [13, 5, 0, 5, 43, 6, 4], [14, 6, 7, 1, 17, 8, 10]],
-	[[5, 2, 9, 4, 1, 9, 12], [7, 1, 5, 2, 31, 11, 0], [6, 9, 8, 6, 6, 13, 7], [12, 15, 5, 1, 55, 5, 15]],
+	[[0, 2, 1, 0, 41, 0, 5], [2, 5, 0, 4, 24, 3, 6], [6, 4, 1, 2, 3, 15, 1], [5, 0, 13, 5, 11, 10, 8]],
+	[[0, 1, 5, 1, 77, 4, 0], [8, 13, 5, 6, 9, 7, 9], [9, 6, 5, 2, 69, 14, 2], [3, 1, 6, 3, 20, 1, 11]],
+	[[4, 6, 5, 4, 42, 12, 3], [11, 1, 5, 3, 88, 2, 13], [13, 5, 0, 0, 43, 6, 4], [14, 6, 7, 1, 17, 8, 10]],
+	[[5, 2, 9, 5, 1, 9, 12], [7, 1, 5, 4, 31, 11, 0], [6, 9, 8, 2, 6, 13, 7], [12, 14, 5, 0, 55, 5, 15]],
 ]
 
 const RIVALS := [
-	{"name": "ROCKET RICO", "full": "RICO VALENTE", "car": 1, "liv": [0, 6, 1, 3, 7, 4, 0],
+	{"name": "ROCKET RICO", "full": "RICO VALENTE", "car": 0, "liv": [0, 1, 5, 7, 7, 4, 0],
 	 "skill": 1.035, "aggr": 0.95, "portrait": 0,
 	 "taunts": ["SEE YA, ROOKIE!", "TOO SLOW, AMIGO!", "EAT MY DUST!", "THIS TRACK IS MINE!"]},
-	{"name": "MAD DOG KRUGER", "full": "MAX KRUGER", "car": 2, "liv": [6, 4, 5, 7, 66, 15, 12],
+	{"name": "MAD DOG KRUGER", "full": "MAX KRUGER", "car": 0, "liv": [6, 4, 1, 7, 66, 15, 12],
 	 "skill": 1.02, "aggr": 1.0, "portrait": 1,
 	 "taunts": ["OUTTA MY WAY!", "I'LL PUT YOU IN THE WALL!", "BUMP AND RUN, BABY!", "GRRRAAAH!"]},
-	{"name": "SAKURA HAYASHI", "full": "SAKURA HAYASHI", "car": 3, "liv": [5, 9, 6, 4, 3, 13, 9],
+	{"name": "SAKURA HAYASHI", "full": "SAKURA HAYASHI", "car": 0, "liv": [5, 9, 7, 7, 3, 13, 9],
 	 "skill": 1.04, "aggr": 0.6, "portrait": 2,
 	 "taunts": ["PRECISION BEATS POWER.", "CATCH ME IF YOU CAN.", "NICE TRY.", "TOO PREDICTABLE."]},
-	{"name": "DUKE BRANNIGAN", "full": "DUKE BRANNIGAN", "car": 0, "liv": [2, 1, 5, 5, 12, 2, 6],
+	{"name": "DUKE BRANNIGAN", "full": "DUKE BRANNIGAN", "car": 0, "liv": [2, 1, 5, 1, 12, 2, 6],
 	 "skill": 1.025, "aggr": 0.75, "portrait": 3,
 	 "taunts": ["YEEHAW! DRAFT THIS!", "BACK OF THE LINE, KID!", "HOLD ON TO YER HAT!", "SLIPSTREAM KING!"]},
-	{"name": "ICE NOVAK", "full": "VIKTOR NOVAK", "car": 1, "liv": [8, 13, 5, 6, 99, 7, 14],
+	{"name": "ICE NOVAK", "full": "VIKTOR NOVAK", "car": 0, "liv": [13, 8, 5, 7, 99, 7, 14],
 	 "skill": 1.045, "aggr": 0.85, "portrait": 4,
 	 "taunts": ["COLD AS ICE.", "YOU BRAKE TOO EARLY.", "NOTHING PERSONAL.", "...PATHETIC."]},
-	{"name": "LUCKY JOE", "full": "JOE McCALL", "car": 2, "liv": [3, 5, 1, 2, 8, 11, 3],
+	{"name": "LUCKY JOE", "full": "JOE McCALL", "car": 0, "liv": [3, 14, 1, 3, 8, 11, 3],
 	 "skill": 1.02, "aggr": 0.8, "portrait": 5,
 	 "taunts": ["LUCK'S ON MY SIDE!", "WOOHOO! HERE I COME!", "FOUR LEAF POWER!", "HA! GOTCHA!"]},
 ]
@@ -66,10 +67,17 @@ const DIFF_AGGR := [0.35, 0.65, 0.9, 1.0]
 const DIFF_TIME := [1.3, 1.0, 0.9, 0.82]
 
 
-static func livery_from_array(a: Array) -> Dictionary:
+static func livery_from_array(a: Array, is_rival := false) -> Dictionary:
+	var c1: Color = PALETTE[a[0]]
+	var num_col := Color(1.0, 0.92, 0.14) if c1.get_luminance() < 0.5 else Color(0.95, 0.14, 0.14)
+	if is_rival:
+		num_col = Color(1.0, 0.96, 0.25)
 	return {
-		"c1": PALETTE[a[0]], "c2": PALETTE[a[1]], "c3": PALETTE[a[2]],
+		"c1": c1, "c2": PALETTE[a[1]], "c3": PALETTE[a[2]],
+		"skirt": PALETTE[10] if not is_rival else PALETTE[6],
+		"num_col": num_col,
 		"pattern": int(a[3]), "number": int(a[4]), "sponsor": int(a[5]), "sponsor2": int(a[6]),
+		"is_rival": is_rival,
 		"key": "%d-%d-%d-%d" % [a[0], a[1], a[2], a[3]],
 	}
 

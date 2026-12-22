@@ -61,7 +61,7 @@ All audio assets are procedurally synthesized offline by `tools/audio/gen_audio.
 
 | File | Duration | Channels | Loop | Size | Description |
 | --- | ---: | :---: | :---: | ---: | --- |
-| `vo_title.ogg` | 2.50s | Mono | No | 25.7 KB | Announcer: "THUNDER DRIVE five hundred!" |
+| `vo_title.ogg` | 2.17s | Mono | No | 24.2 KB | Announcer: "ARIZONA five hundred!" |
 | `vo_select_mode.ogg` | 1.84s | Mono | No | 21.1 KB | Announcer: "Select game mode" |
 | `vo_select_course.ogg` | 1.58s | Mono | No | 18.4 KB | Announcer: "Select course" |
 | `vo_select_car.ogg` | 1.73s | Mono | No | 20.8 KB | Announcer: "Select your car" |

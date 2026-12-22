@@ -81,7 +81,7 @@ func _ready() -> void:
 	cam.far = 1600.0
 	add_child(cam)
 	cam.make_current()
-	_cam_pos_smooth = player.global_position + player.global_transform.basis.z * 6.4 + Vector3(0, 2.45, 0)
+	_cam_pos_smooth = player.global_position + player.global_transform.basis.z * 4.45 + Vector3(0, 1.78, 0)
 	_cam_look_smooth = player.global_position
 
 	# 5. HUD overlay
@@ -149,7 +149,7 @@ func _spawn_grid(grid_size: int, player_liv: Dictionary) -> void:
 			player = car
 		elif rival_slots.has(slot):
 			var rv: Dictionary = CarsData.RIVALS[rival_slots[slot]]
-			var rliv := CarsData.livery_from_array(rv.liv)
+			var rliv := CarsData.livery_from_array(rv.liv, true)
 			car.setup(track, int(rv.car), rliv, false, rv.name, rv)
 		else:
 			var ai_model := _rng.randi_range(0, CarsData.CARS.size() - 1)
@@ -164,9 +164,9 @@ func _spawn_grid(grid_size: int, player_liv: Dictionary) -> void:
 
 
 func _cycle_camera() -> void:
-	_cam_mode = (_cam_mode + 1) % 3
+	_cam_mode = (_cam_mode + 1) % 4
 	Game.settings.camera = _cam_mode
-	var names := ["CHASE CAM", "FAR CAM", "BUMPER CAM"]
+	var names := ["CLOSE ARCADE", "MID CHASE", "FAR CHASE", "BUMPER CAM"]
 	hud.show_banner(names[_cam_mode], "", Color.CYAN, 0.8)
 
 
@@ -229,17 +229,13 @@ func _process(delta: float) -> void:
 
 	# 2. Step all cars
 	for c in cars:
-		c.step_physics(dt, cars, player, builder.pit_crew)
+		c.step_physics(dt, cars, player)
 
 	# 3. Car-to-car arcade collisions
 	if _started:
 		_resolve_car_collisions()
 
-	# 4. Idle pit crew wave when player isn't actively servicing
-	if builder.pit_crew and (not player.in_pit or player.pit_state != 2):
-		builder.pit_crew.update_service(0.0, dt)
-
-	# 5. Race timer, laps, checkpoints & mode rules
+	# 4. Race timer, laps, checkpoints & mode rules
 	if _started and not _ended:
 		race_time += dt
 		_update_race_progress(dt)
@@ -463,22 +459,25 @@ func _update_camera(dt: float) -> void:
 	var desired_pos := Vector3.ZERO
 	var desired_look := Vector3.ZERO
 	if player.in_pit and player.pit_state == 2:
-		# Dramatic front-3/4 Pit Crew close-up camera so you watch the crew work!
-		desired_pos = p + fwd * 5.8 - right * 4.2 + up * 2.4
-		desired_look = p + up * 0.9
+		# Sleek front-3/4 pit box close-up showing the car lifted on jacks
+		desired_pos = p + fwd * 5.2 - right * 3.6 + up * 2.0
+		desired_look = p + up * 0.72
 	else:
 		match _cam_mode:
-			0: # Classic Daytona Close Chase
+			0: # CLOSE ARCADE (Daytona USA signature framing!)
+				desired_pos = p - fwd * 4.45 + up * 1.78
+				desired_look = p + fwd * 14.0 + up * 1.12
+			1: # MID CHASE
 				desired_pos = p - fwd * 6.4 + up * 2.45
 				desired_look = p + fwd * 14.0 + up * 1.15
-			1: # Far Chase
-				desired_pos = p - fwd * 9.2 + up * 3.55
-				desired_look = p + fwd * 16.0 + up * 1.2
-			2: # Hood / Bumper Cam (insane speed feel!)
+			2: # FAR CHASE
+				desired_pos = p - fwd * 9.0 + up * 3.45
+				desired_look = p + fwd * 16.0 + up * 1.20
+			3: # HOOD / BUMPER CAM
 				desired_pos = p + fwd * 1.2 + up * 1.28
 				desired_look = p + fwd * 25.0 + up * 1.05
 
-	var follow := 18.0 if _cam_mode == 2 else 11.5
+	var follow := 18.0 if _cam_mode == 3 else 12.5
 	_cam_pos_smooth = _cam_pos_smooth.lerp(desired_pos, clampf(dt * follow, 0.0, 1.0))
 	_cam_look_smooth = _cam_look_smooth.lerp(desired_look, clampf(dt * 15.0, 0.0, 1.0))
 

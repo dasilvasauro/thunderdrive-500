@@ -1573,7 +1573,7 @@ SFX_SPECS = {
 # ---------------------------------------------------------------------------
 
 VO_LINES = {
-    'vo_title':         'THUNDER DRIVE five hundred!',
+    'vo_title':         'ARIZONA five hundred!',
     'vo_select_mode':   'Select game mode',
     'vo_select_course': 'Select course',
     'vo_select_car':    'Select your car',

@@ -381,35 +381,36 @@ def _gen_title_logo():
     ]
     d.polygon(bolt_in, fill=(255, 255, 210, 255))
 
-    # "THUNDERDRIVE" big on top - 16-bit chrome/gold horizon reflection gradient
+    # "ARIZONA" big on top - 16-bit desert-sunset chrome/gold horizon reflection gradient
     chrome_gold = [
         (0.00, hexc("#ffffff")),
-        (0.24, hexc("#a8e4ff")),
-        (0.46, hexc("#2868c8")),
-        (0.50, hexc("#142458")),
-        (0.55, hexc("#fff08a")),
-        (0.76, hexc("#ff9818")),
-        (0.92, hexc("#e83810")),
-        (1.00, hexc("#ffe478")),
+        (0.22, hexc("#ffe890")),
+        (0.45, hexc("#ff8818")),
+        (0.50, hexc("#5a1210")),
+        (0.56, hexc("#fff298")),
+        (0.76, hexc("#ff7812")),
+        (0.92, hexc("#d41c14")),
+        (1.00, hexc("#ffd858")),
     ]
-    f_main = font("black_italic", 118)
-    w_main = _render_arcade_word("THUNDERDRIVE", f_main, chrome_gold, red_r=5, black_r=10, shadow_xy=(8, 9))
-    if w_main.width > 980:
-        nh = int(round(w_main.height * (980 / w_main.width)))
-        w_main = w_main.resize((980, nh), Image.LANCZOS)
-    im = paste_rgba(im, w_main, ((W - w_main.width) // 2, 16))
+    f_main = font("black_italic", 146)
+    w_main = _render_arcade_word("ARIZONA", f_main, chrome_gold, red_r=6, black_r=12, shadow_xy=(9, 10))
+    if w_main.width > 760:
+        nh = int(round(w_main.height * (760 / w_main.width)))
+        w_main = w_main.resize((760, nh), Image.LANCZOS)
+    im = paste_rgba(im, w_main, (64, 18))
 
-    # "500" below / right - fiery gold-orange chrome
+    # "500" below / right - fiery gold-cyan chrome contrast
     fire_gold = [
         (0.00, hexc("#ffffff")),
-        (0.30, hexc("#fff264")),
-        (0.58, hexc("#ffa814")),
-        (0.84, hexc("#e83010")),
-        (1.00, hexc("#ffd848")),
+        (0.26, hexc("#b0ecff")),
+        (0.48, hexc("#2474e8")),
+        (0.54, hexc("#fff474")),
+        (0.78, hexc("#ff9410")),
+        (1.00, hexc("#e82410")),
     ]
-    f_num = font("black_italic", 142)
-    w_num = _render_arcade_word("500", f_num, fire_gold, red_r=6, black_r=11, shadow_xy=(9, 10))
-    im = paste_rgba(im, w_num, (W - w_num.width - 76, 136))
+    f_num = font("black_italic", 156)
+    w_num = _render_arcade_word("500", f_num, fire_gold, red_r=6, black_r=12, shadow_xy=(9, 10))
+    im = paste_rgba(im, w_num, (W - w_num.width - 54, 118))
 
     # Small pixel-font arcade tag on bottom-left for balance
     f_sub = font("pixel", 18)
@@ -690,12 +691,157 @@ def _gen_icon():
     return im
 
 
+def _gen_pedal_gas(pressed=False):
+    """128x200 RGBA realistic narrow metallic accelerator racing pedal."""
+    W, H = 128, 200
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    dy = 6 if pressed else 0
+    # Metal pedal mounting arm behind top
+    d.polygon([(48, 0 + dy), (80, 0 + dy), (76, 48 + dy), (52, 48 + dy)],
+              fill=(54, 58, 68, 255), outline=(14, 16, 22, 255), width=3)
+    # 3D side thickness / shadow
+    d.polygon([(22, 28 + dy), (106, 28 + dy), (114, 188 + dy), (18, 188 + dy)],
+              fill=(18, 22, 28, 210))
+    # Outer metallic bezel
+    rim = (48, 255, 110, 255) if pressed else (175, 186, 204, 255)
+    body = [(24, 22 + dy), (100, 22 + dy), (108, 178 + dy), (20, 178 + dy)]
+    # Brushed steel gradient fill clipped to pedal polygon
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).polygon(body, fill=255)
+    yy, xx = np.mgrid[0:H, 0:W]
+    diag = np.clip((xx * 0.45 + yy * 0.55) / (W * 0.45 + H * 0.55), 0, 1)
+    if pressed:
+        grad = gradient_stops(diag, [
+            (0.0, hexc("#e0ffe8")), (0.35, hexc("#88d8a2")),
+            (0.7, hexc("#369a58")), (1.0, hexc("#1b5430")),
+        ])
+    else:
+        grad = gradient_stops(diag, [
+            (0.0, hexc("#f4f8ff")), (0.32, hexc("#bcc6d6")),
+            (0.65, hexc("#7a8496")), (1.0, hexc("#4a5262")),
+        ])
+    # Brushed horizontal grain
+    r = rng(3101)
+    grain = r.normal(0, 5.5, (H, 1))
+    grad = np.clip(grad + grain[..., None], 0, 255)
+    plate = Image.fromarray(grad.astype(np.uint8), "RGB").convert("RGBA")
+    im.paste(plate, (0, 0), mask)
+    d = ImageDraw.Draw(im)
+    d.polygon(body, outline=rim, width=4)
+    # Recessed black-rubber border groove
+    inner = [(32, 32 + dy), (92, 32 + dy), (99, 168 + dy), (29, 168 + dy)]
+    d.polygon(inner, outline=(36, 42, 54, 255), width=2)
+    # 5 rows of drilled racing grip holes with bevel shadows
+    for row in range(5):
+        hy = 46 + row * 24 + dy
+        for col_x in (44, 64, 84):
+            cx = col_x + (1 if row > 2 and col_x == 84 else 0)
+            d.ellipse([cx - 8, hy - 7, cx + 8, hy + 7], fill=(16, 18, 24, 255))
+            d.ellipse([cx - 6, hy - 5, cx + 6, hy + 5], fill=(32, 36, 46, 255))
+            d.arc([cx - 8, hy - 7, cx + 8, hy + 7], start=10, end=155, fill=(230, 238, 250, 180), width=2)
+    # Corner rivets
+    for rx, ry in [(34, 34 + dy), (90, 34 + dy), (32, 165 + dy), (96, 165 + dy)]:
+        d.ellipse([rx - 3, ry - 3, rx + 3, ry + 3], fill=(40, 44, 52, 255))
+        d.point((rx - 1, ry - 1), fill=(255, 255, 255, 255))
+    # Bold etched GAS badge at bottom
+    f = font("black_italic", 24)
+    tw, th, _, _ = text_size(d, "GAS", f)
+    d.text(((W - tw) // 2 + 1, 152 + dy - th // 2 + 1), "GAS", font=f, fill=(10, 14, 18, 255))
+    d.text(((W - tw) // 2, 152 + dy - th // 2), "GAS", font=f,
+           fill=(180, 255, 196, 255) if pressed else (68, 255, 118, 255))
+    # Outer crisp dark outline
+    d.polygon([(23, 21 + dy), (101, 21 + dy), (109, 179 + dy), (19, 179 + dy)],
+              outline=(12, 14, 20, 255), width=2)
+    return im
+
+
+def _gen_pedal_brake(pressed=False):
+    """160x150 RGBA realistic wider trapezoid metallic brake pedal with ribbed rubber pad."""
+    W, H = 160, 150
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    dy = 6 if pressed else 0
+    # Heavy mounting steel arm
+    d.rectangle([62, 0 + dy, 98, 36 + dy], fill=(54, 58, 68, 255), outline=(14, 16, 22, 255), width=3)
+    # 3D bottom drop shadow
+    d.polygon([(14, 28 + dy), (146, 28 + dy), (138, 142 + dy), (22, 142 + dy)], fill=(18, 14, 18, 210))
+    # Main wide aluminum frame
+    outer = [(16, 22 + dy), (144, 22 + dy), (136, 132 + dy), (24, 132 + dy)]
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).polygon(outer, fill=255)
+    yy, xx = np.mgrid[0:H, 0:W]
+    diag = np.clip((xx * 0.4 + yy * 0.6) / (W * 0.4 + H * 0.6), 0, 1)
+    if pressed:
+        grad = gradient_stops(diag, [
+            (0.0, hexc("#ffd8d8")), (0.35, hexc("#e06868")),
+            (0.75, hexc("#9e1c1c")), (1.0, hexc("#540c0c")),
+        ])
+    else:
+        grad = gradient_stops(diag, [
+            (0.0, hexc("#f4f6fc")), (0.35, hexc("#b4becf")),
+            (0.7, hexc("#6f7889")), (1.0, hexc("#3e4554")),
+        ])
+    plate = Image.fromarray(np.clip(grad, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    im.paste(plate, (0, 0), mask)
+    d = ImageDraw.Draw(im)
+    rim = (255, 76, 62, 255) if pressed else (188, 198, 214, 255)
+    d.polygon(outer, outline=rim, width=4)
+    # Dark ribbed rubber brake grip pad
+    pad = [(28, 34 + dy), (132, 34 + dy), (126, 118 + dy), (34, 118 + dy)]
+    d.polygon(pad, fill=(26, 28, 34, 255), outline=(12, 12, 16, 255), width=2)
+    for ry in range(42 + dy, 98 + dy, 12):
+        d.rectangle([36, ry, 124, ry + 5], fill=(58, 62, 72, 255))
+        d.line([(36, ry), (124, ry)], fill=(96, 102, 116, 255), width=1)
+        d.line([(36, ry + 6), (124, ry + 6)], fill=(12, 14, 18, 255), width=1)
+    # Corner hex bolts
+    for rx, ry in [(28, 34 + dy), (132, 34 + dy), (34, 118 + dy), (126, 118 + dy)]:
+        d.ellipse([rx - 4, ry - 4, rx + 4, ry + 4], fill=(168, 178, 194, 255), outline=(18, 20, 26, 255), width=1)
+    # Bold etched BRAKE badge
+    f = font("black_italic", 22)
+    tw, th, _, _ = text_size(d, "BRAKE", f)
+    d.text(((W - tw) // 2 + 1, 108 + dy - th // 2 + 1), "BRAKE", font=f, fill=(10, 10, 14, 255))
+    d.text(((W - tw) // 2, 108 + dy - th // 2), "BRAKE", font=f,
+           fill=(255, 224, 180, 255) if pressed else (255, 82, 68, 255))
+    d.polygon([(15, 21 + dy), (145, 21 + dy), (137, 133 + dy), (23, 133 + dy)],
+              outline=(12, 14, 20, 255), width=2)
+    return im
+
+
+def _gen_wheel_icon():
+    """128x128 RGBA crisp 16-bit 3-spoke racing steering wheel."""
+    W = H = 128
+    cx = cy = 64
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    # Outer dark rubber rim
+    d.ellipse([10, 10, 118, 118], outline=(14, 16, 22, 255), width=20)
+    d.ellipse([14, 14, 114, 114], outline=(52, 58, 70, 255), width=14)
+    # Specular top rim highlight
+    d.arc([15, 15, 113, 113], start=205, end=335, fill=(120, 132, 152, 220), width=4)
+    # Red 12-o'clock centering stripe
+    d.arc([13, 13, 115, 115], start=260, end=280, fill=(242, 42, 36, 255), width=16)
+    # 3 brushed aluminum spokes
+    d.polygon([(52, 64), (76, 64), (72, 110), (56, 110)], fill=(178, 188, 206, 255), outline=(22, 26, 34, 255), width=3)
+    d.polygon([(18, 56), (56, 56), (56, 74), (20, 74)], fill=(178, 188, 206, 255), outline=(22, 26, 34, 255), width=3)
+    d.polygon([(72, 56), (110, 56), (108, 74), (72, 74)], fill=(178, 188, 206, 255), outline=(22, 26, 34, 255), width=3)
+    # Center horn hub
+    d.ellipse([44, 44, 84, 84], fill=(28, 32, 42, 255), outline=(218, 226, 240, 255), width=4)
+    d.ellipse([52, 52, 76, 76], fill=(228, 42, 34, 255), outline=(255, 222, 52, 255), width=3)
+    return im
+
+
 def run():
     save(_gen_portraits(), "portraits.png", "RGBA")
     save(_gen_portrait_player(), "portrait_player.png", "RGBA")
     save(_gen_title_logo(), "title_logo.png", "RGBA")
     save(_gen_title_bg(), "title_bg.png", "RGB")
     save(_gen_menu_bg(), "menu_bg.png", "RGB")
+    save(_gen_pedal_gas(False), "pedal_gas.png", "RGBA")
+    save(_gen_pedal_gas(True), "pedal_gas_pressed.png", "RGBA")
+    save(_gen_pedal_brake(False), "pedal_brake.png", "RGBA")
+    save(_gen_pedal_brake(True), "pedal_brake_pressed.png", "RGBA")
+    save(_gen_wheel_icon(), "wheel_icon.png", "RGBA")
 
     # App icon lives at project root (/home/antigravity/thunderdrive-500/icon.png)
     icon_img = _gen_icon().convert("RGBA")

@@ -1,11 +1,11 @@
 ; Engine configuration file.
-; THUNDERDRIVE 500 - arcade stock car racing
+; ARIZONA 500 - arcade stock car racing
 
 config_version=5
 
 [application]
 
-config/name="THUNDERDRIVE 500"
+config/name="ARIZONA 500"
 config/description="16-bit spirited arcade stock car racing"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.3", "GL Compatibility")

@@ -142,7 +142,7 @@ const TRACKS := [
 	},
 	{
 		"id": "super",
-		"name": "THUNDERDOME 500",
+		"name": "ARIZONA 500 DOME",
 		"subtitle": "PRO - SUPERSPEEDWAY",
 		"difficulty": "PRO",
 		"theme": "twilight",

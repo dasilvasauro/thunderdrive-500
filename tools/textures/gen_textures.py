@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import common  # noqa: E402
 
-GROUPS = ["backdrops", "scenery", "brands", "ui"]
+GROUPS = ["backdrops", "scenery", "brands", "ui", "car_uv"]
 TOPS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".backdrop_tops.json")
 
 

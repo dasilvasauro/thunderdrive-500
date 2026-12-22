@@ -26,6 +26,10 @@ Each backdrop's top row is a flat colour; set the engine sky top/horizon to matc
 | billboards.png | 1024x1024 | RGB | 8 billboard ads, 1024x128 each, row i at y=i*128. |
 | building_day.png | 256x256 | RGB | Tileable office facade (day). |
 | building_night.png | 256x256 | RGB | Tileable office facade (night, lit windows). |
+| car_digits.png | 640x96 | RGBA |  |
+| car_patterns.png | 1024x512 | RGBA |  |
+| car_shading.png | 512x512 | RGBA |  |
+| car_tire.png | 128x128 | RGBA |  |
 | carving.png | 512x512 | RGB | Stone mountain carving of the helmet mascot. |
 | checker.png | 64x64 | RGB | 8x8 checkerboard. |
 | concrete.png | 256x256 | RGB | Tileable concrete slabs with seams. |
@@ -41,6 +45,10 @@ Each backdrop's top row is a flat colour; set the engine sky top/horizon to matc
 | light_tower.png | 64x64 | RGBA | Floodlight lamp panel. |
 | menu_bg.png | 320x180 | RGB | Tileable menu background pattern. |
 | palm.png | 128x256 | RGBA | Billboard palm sprite. |
+| pedal_brake.png | 160x150 | RGBA |  |
+| pedal_brake_pressed.png | 160x150 | RGBA |  |
+| pedal_gas.png | 128x200 | RGBA |  |
+| pedal_gas_pressed.png | 128x200 | RGBA |  |
 | portrait_player.png | 128x128 | RGBA | Player portrait (helmet, visor down). |
 | portraits.png | 768x128 | RGBA | 6 rival portraits 128x128 (index 0..5). |
 | rock.png | 512x512 | RGB | Tileable canyon rock strata. |
@@ -55,6 +63,7 @@ Each backdrop's top row is a flat colour; set the engine sky top/horizon to matc
 | tree_pine.png | 128x256 | RGBA | Billboard pine sprite. |
 | tree_round.png | 128x128 | RGBA | Billboard deciduous tree sprite. |
 | wall.png | 256x64 | RGB | SAFER barrier, blue band + bolts. |
+| wheel_icon.png | 128x128 | RGBA |  |
 
 ## Sponsor atlas indices (sponsors.png)
 

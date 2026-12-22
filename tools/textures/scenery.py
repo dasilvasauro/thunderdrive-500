@@ -989,9 +989,9 @@ def _gen_startgantry():
 
     im = Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8), "RGB")
 
-    # Bold "THUNDERDRIVE 500" arcade text with gold/white gradient + thick dark outline
-    f = font("black_italic", 42)
-    text = "THUNDERDRIVE 500"
+    # Bold "ARIZONA 500" arcade text with gold/white gradient + thick dark outline
+    f = font("black_italic", 46)
+    text = "ARIZONA 500"
     m_img = text_mask(text, f, pad=12, stroke=0)
     m = np.asarray(m_img, dtype=np.float64) / 255.0
     mh, mw = m.shape

@@ -41,6 +41,8 @@ var last_result: Dictionary = {}
 var records := {}  # "best_lap_<track>" -> float, "table_<track>" -> Array of [name, time]
 
 var pixel_font: FontFile
+var arcade_font: FontFile
+var condensed_font: FontFile
 var ui_theme: Theme
 var _tex_cache := {}
 
@@ -64,6 +66,8 @@ func _ready() -> void:
 		pixel_font.antialiasing = TextServer.FONT_ANTIALIASING_NONE
 		pixel_font.hinting = TextServer.HINTING_NONE
 		pixel_font.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+	arcade_font = load("res://assets/fonts/Roboto-BlackItalic.ttf")
+	condensed_font = load("res://assets/fonts/RobotoCondensed-Bold.ttf")
 	ui_theme = Theme.new()
 	ui_theme.default_font = pixel_font
 	ui_theme.default_font_size = 8
@@ -133,6 +137,15 @@ func has_tilt() -> bool:
 
 func calibrate_tilt() -> void:
 	tilt_center = _tilt_value
+
+
+func get_tilt_raw() -> float:
+	if not has_tilt():
+		return 0.0
+	var t := (_tilt_value - tilt_center) / deg_to_rad(26.0) * float(settings.tilt_sens)
+	if settings.tilt_invert:
+		t = -t
+	return clampf(t, -1.0, 1.0)
 
 
 func get_steer() -> float:
