@@ -21,11 +21,18 @@ func build(model_id: int, livery: Dictionary, rival_name := "") -> void:
 	body_root = Node3D.new()
 	add_child(body_root)
 
-	var liv_tex := _get_livery_texture(livery)
+	var liv_tex := _get_livery_texture(livery, false)
+	var num_tex := _get_number_texture(livery)
 	var mat_body := StandardMaterial3D.new()
 	mat_body.albedo_texture = liv_tex
+	mat_body.uv1_scale = Vector3(3.0, 2.0, 1.0)
 	mat_body.roughness = 0.35
 	mat_body.metallic = 0.2
+
+	var mat_decal := StandardMaterial3D.new()
+	mat_decal.albedo_texture = num_tex
+	mat_decal.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_decal.roughness = 0.35
 
 	var mat_glass := StandardMaterial3D.new()
 	mat_glass.albedo_color = Color(0.10, 0.16, 0.26)
@@ -50,6 +57,7 @@ func build(model_id: int, livery: Dictionary, rival_name := "") -> void:
 	brake_mat.emission = Color(1.0, 0.08, 0.04)
 	brake_mat.emission_energy_multiplier = 0.35
 
+	var side_x := 1.03
 	# Model dimensions differ clearly across all 4 chassis!
 	match model_id % 4:
 		0: # STALLION GT - classic balanced NASCAR coupe
@@ -58,6 +66,7 @@ func build(model_id: int, livery: Dictionary, rival_name := "") -> void:
 			_add_box(body_root, Vector3(1.56, 0.42, 2.15), Vector3(0, 1.07, 0.10), mat_glass)
 			_add_box(body_root, Vector3(1.94, 0.24, 0.16), Vector3(0, 1.02, 2.24), mat_accent, Vector3(-0.35, 0, 0)) # lip spoiler
 			_add_box(body_root, Vector3(2.08, 0.18, 0.30), Vector3(0, 0.34, -2.35), mat_dark) # front splitter
+			side_x = 1.03
 		1: # VIPER X - sleek low-slung aero wedge
 			_add_box(body_root, Vector3(2.08, 0.52, 4.95), Vector3(0, 0.54, 0), mat_body)
 			_add_box(body_root, Vector3(1.96, 0.30, 1.55), Vector3(0, 0.66, -1.65), mat_body, Vector3(0.14, 0, 0)) # wedge nose
@@ -66,12 +75,14 @@ func build(model_id: int, livery: Dictionary, rival_name := "") -> void:
 			_add_box(body_root, Vector3(2.04, 0.12, 0.34), Vector3(0, 1.18, 2.25), mat_accent) # high wing
 			for sx in [-0.72, 0.72]:
 				_add_box(body_root, Vector3(0.08, 0.42, 0.26), Vector3(sx, 0.96, 2.25), mat_dark)
+			side_x = 1.05
 		2: # BRUISER 427 - wide boxy muscle fastback
 			_add_box(body_root, Vector3(2.16, 0.68, 4.82), Vector3(0, 0.64, 0), mat_body)
 			_add_box(body_root, Vector3(1.78, 0.52, 2.25), Vector3(0, 1.18, 0.18), mat_body)
 			_add_box(body_root, Vector3(1.68, 0.44, 2.34), Vector3(0, 1.14, 0.18), mat_glass)
 			_add_box(body_root, Vector3(0.68, 0.20, 1.15), Vector3(0, 1.04, -1.35), mat_dark) # hood blower scoop
 			_add_box(body_root, Vector3(2.14, 0.30, 0.18), Vector3(0, 1.08, 2.32), mat_accent, Vector3(-0.22, 0, 0))
+			side_x = 1.09
 		3: # PHANTOM RS - compact agile GT racer with wide fenders + wing
 			_add_box(body_root, Vector3(2.00, 0.56, 4.60), Vector3(0, 0.56, 0), mat_body)
 			_add_box(body_root, Vector3(2.14, 0.36, 1.25), Vector3(0, 0.52, -1.35), mat_accent) # wide front arches
@@ -81,16 +92,27 @@ func build(model_id: int, livery: Dictionary, rival_name := "") -> void:
 			_add_box(body_root, Vector3(2.08, 0.10, 0.40), Vector3(0, 1.26, 2.12), mat_dark) # GT wing
 			for sx in [-0.82, 0.82]:
 				_add_box(body_root, Vector3(0.08, 0.48, 0.24), Vector3(sx, 1.00, 2.12), mat_dark)
+			side_x = 1.01
 
-	# Roof number plate (top quad with livery texture)
+	# Crisp racing number plate decals on roof and both doors
+	var q_roof := QuadMesh.new()
+	q_roof.size = Vector2(1.05, 0.82)
 	var roof_num := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.15, 1.15)
-	roof_num.mesh = qm
-	roof_num.material_override = mat_body
-	roof_num.position = Vector3(0, 1.36 if model_id == 2 else 1.28, 0.10)
+	roof_num.mesh = q_roof
+	roof_num.material_override = mat_decal
+	roof_num.position = Vector3(0, 1.45 if model_id == 2 else (1.20 if model_id == 1 else 1.36), 0.12)
 	roof_num.rotation.x = -PI * 0.5
 	body_root.add_child(roof_num)
+
+	var q_door := QuadMesh.new()
+	q_door.size = Vector2(0.95, 0.56)
+	for sx in [-1.0, 1.0]:
+		var dn := MeshInstance3D.new()
+		dn.mesh = q_door
+		dn.material_override = mat_decal
+		dn.position = Vector3(sx * side_x, 0.62, 0.05)
+		dn.rotation.y = PI * 0.5 * sx
+		body_root.add_child(dn)
 
 	# Brake lights
 	for sx in [-0.72, 0.72]:
@@ -239,8 +261,8 @@ func update_visual(delta: float, speed: float, steer: float, braking: bool, drif
 
 
 # ---------------------------------------------------------------- procedural livery painter
-static func _get_livery_texture(liv: Dictionary) -> ImageTexture:
-	var cache_key := "%s_%d_%d" % [str(liv.key), int(liv.number), int(liv.sponsor)]
+static func _get_livery_texture(liv: Dictionary, with_number := true) -> ImageTexture:
+	var cache_key := "%s_%d_%d_%s" % [str(liv.key), int(liv.number), int(liv.sponsor), "n" if with_number else "b"]
 	if _livery_tex_cache.has(cache_key):
 		return _livery_tex_cache[cache_key]
 
@@ -306,23 +328,48 @@ static func _get_livery_texture(liv: Dictionary) -> ImageTexture:
 						col = c2
 			img.set_pixel(x, y, col)
 
-	# White oval number plate in center + crisp pixel digits
-	var cx := 64
-	var cy := 64
-	for y in range(cy - 22, cy + 22):
-		for x in range(cx - 28, cx + 28):
-			var dx := float(x - cx) / 28.0
-			var dy := float(y - cy) / 22.0
+	if with_number:
+		# White oval number plate in center + crisp pixel digits
+		var cx := 64
+		var cy := 64
+		for y in range(cy - 22, cy + 22):
+			for x in range(cx - 28, cx + 28):
+				var dx := float(x - cx) / 28.0
+				var dy := float(y - cy) / 22.0
+				var r2 := dx * dx + dy * dy
+				if r2 < 0.82:
+					img.set_pixel(x, y, Color.WHITE)
+				elif r2 < 1.0:
+					img.set_pixel(x, y, Color.BLACK)
+		_draw_number(img, int(liv.number), cx, cy, Color(0.08, 0.08, 0.10))
+		# Stamp a tiny sponsor badge from sponsors.png onto the hood area
+		_stamp_sponsor(img, int(liv.sponsor))
+
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_livery_tex_cache[cache_key] = tex
+	return tex
+
+
+static func _get_number_texture(liv: Dictionary) -> ImageTexture:
+	var cache_key := "num_%d" % int(liv.number)
+	if _livery_tex_cache.has(cache_key):
+		return _livery_tex_cache[cache_key]
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var cx := 32
+	var cy := 32
+	for y in sz:
+		for x in sz:
+			var dx := float(x - cx) / 29.0
+			var dy := float(y - cy) / 23.0
 			var r2 := dx * dx + dy * dy
-			if r2 < 0.82:
+			if r2 < 0.80:
 				img.set_pixel(x, y, Color.WHITE)
 			elif r2 < 1.0:
 				img.set_pixel(x, y, Color.BLACK)
 	_draw_number(img, int(liv.number), cx, cy, Color(0.08, 0.08, 0.10))
-
-	# Stamp a tiny sponsor badge from sponsors.png onto the hood area
-	_stamp_sponsor(img, int(liv.sponsor))
-
 	img.generate_mipmaps()
 	var tex := ImageTexture.create_from_image(img)
 	_livery_tex_cache[cache_key] = tex

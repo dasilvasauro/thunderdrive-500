@@ -39,6 +39,6 @@ func _apply() -> void:
 	var mode := int(Game.settings.scanlines)
 	_rect.visible = mode > 0
 	if mode == 1:
-		_mat.set_shader_parameter("strength", 0.24)
+		_mat.set_shader_parameter("strength", 0.11)
 	elif mode == 2:
-		_mat.set_shader_parameter("strength", 0.48)
+		_mat.set_shader_parameter("strength", 0.26)

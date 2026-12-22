@@ -84,6 +84,24 @@ func _build_sky_cylinder() -> void:
 	add_child(mi)
 	sky_cylinder = mi
 
+	# Seamless unshaded cap closing the top rim (avoids tonemap/sRGB mismatch with Environment bg)
+	var cap := MeshInstance3D.new()
+	var dm := CylinderMesh.new()
+	dm.top_radius = 955.0
+	dm.bottom_radius = 955.0
+	dm.height = 1.0
+	dm.radial_segments = 36
+	cap.mesh = dm
+	var mat_cap := StandardMaterial3D.new()
+	mat_cap.albedo_color = track.def.sky_top
+	mat_cap.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_cap.disable_fog = true
+	mat_cap.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cap.material_override = mat_cap
+	cap.position = Vector3(0, 229.5, 0)
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sky_cylinder.add_child(cap)
+
 
 func _build_ground_plane() -> void:
 	var pm := PlaneMesh.new()
@@ -103,11 +121,11 @@ func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
 		uva: Vector2, uvb: Vector2, uvc: Vector2, uvd: Vector2, nrm: Vector3) -> void:
 	st.set_normal(nrm)
 	st.set_uv(uva); st.add_vertex(a)
-	st.set_uv(uvb); st.add_vertex(b)
+	st.set_uv(uvd); st.add_vertex(d)
 	st.set_uv(uvc); st.add_vertex(c)
 	st.set_uv(uva); st.add_vertex(a)
 	st.set_uv(uvc); st.add_vertex(c)
-	st.set_uv(uvd); st.add_vertex(d)
+	st.set_uv(uvb); st.add_vertex(b)
 
 
 func _build_road_and_curbs() -> void:
@@ -410,18 +428,31 @@ func _build_start_gantry() -> void:
 		post.position = Vector3(sx, 5.25, 0)
 		gantry.add_child(post)
 
-	var banner := MeshInstance3D.new()
+	var mat_beam := StandardMaterial3D.new()
+	mat_beam.albedo_color = Color(0.10, 0.14, 0.24)
+	var beam := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(w * 2.0 + 1.2, 3.2, 1.2)
-	banner.mesh = bm
+	bm.size = Vector3(w * 2.0 + 1.2, 4.4, 1.0)
+	beam.mesh = bm
+	beam.material_override = mat_beam
+	beam.position = Vector3(0, 9.6, 0)
+	gantry.add_child(beam)
+
 	var mat_ban := StandardMaterial3D.new()
 	mat_ban.albedo_texture = Game.tex("startgantry.png", true)
 	mat_ban.emission_enabled = true
 	mat_ban.emission_texture = mat_ban.albedo_texture
-	mat_ban.emission_energy_multiplier = 0.35
-	banner.material_override = mat_ban
-	banner.position = Vector3(0, 9.2, 0)
-	gantry.add_child(banner)
+	mat_ban.emission_energy_multiplier = 0.4
+	var q_ban := QuadMesh.new()
+	q_ban.size = Vector2(w * 2.0 + 1.2, 4.4)
+	for side_z in [1.0, -1.0]:
+		var face := MeshInstance3D.new()
+		face.mesh = q_ban
+		face.material_override = mat_ban
+		face.position = Vector3(0, 9.6, side_z * 0.54)
+		if side_z < 0.0:
+			face.rotation.y = PI
+		gantry.add_child(face)
 
 	# 4 Start lights under the gantry
 	start_lights.clear()
@@ -601,8 +632,11 @@ func _build_overhead_bridges(bb_tex: Texture2D, is_night: bool) -> void:
 			bridge.add_child(pillar)
 		var span := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(w * 2.0 + 1.8, 2.9, 2.2)
+		bm.size = Vector3(w * 2.0 + 1.8, 3.2, 1.8)
 		span.mesh = bm
+		span.material_override = mat_steel
+		span.position = Vector3(0, 8.6, 0)
+		bridge.add_child(span)
 		var row := (i * 2) % 8
 		var mat_ad := StandardMaterial3D.new()
 		mat_ad.albedo_texture = bb_tex
@@ -612,9 +646,16 @@ func _build_overhead_bridges(bb_tex: Texture2D, is_night: bool) -> void:
 			mat_ad.emission_enabled = true
 			mat_ad.emission_texture = bb_tex
 			mat_ad.emission_energy_multiplier = 0.85
-		span.material_override = mat_ad
-		span.position = Vector3(0, 8.6, 0)
-		bridge.add_child(span)
+		var q_ad := QuadMesh.new()
+		q_ad.size = Vector2(w * 2.0 + 1.8, 3.2)
+		for side_z in [1.0, -1.0]:
+			var panel := MeshInstance3D.new()
+			panel.mesh = q_ad
+			panel.material_override = mat_ad
+			panel.position = Vector3(0, 8.6, side_z * 0.94)
+			if side_z < 0.0:
+				panel.rotation.y = PI
+			bridge.add_child(panel)
 
 
 func _build_infield_towers(is_night: bool) -> void:
@@ -683,12 +724,12 @@ func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material
 
 	# Sloped seating tier with animated crowd texture
 	var seat := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(22.0, 56.0)
-	seat.mesh = pm
+	var qm := QuadMesh.new()
+	qm.size = Vector2(56.0, 22.0)
+	seat.mesh = qm
 	seat.material_override = mat_crowd
-	seat.position = Vector3(6.5, 6.2, 0)
-	seat.rotation = Vector3(0, 0, deg_to_rad(32.0))
+	seat.position = Vector3(6.5, 6.2, 0.0)
+	seat.rotation = Vector3(deg_to_rad(-58.0), -PI * 0.5, 0.0)
 	stand.add_child(seat)
 
 	# Back wall & canopy roof

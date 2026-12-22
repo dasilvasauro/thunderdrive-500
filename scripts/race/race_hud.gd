@@ -203,7 +203,7 @@ func _draw() -> void:
 	if in_pit:
 		var bw := 220.0
 		var bx := cx - bw * 0.5
-		var by := sz.y * 0.68
+		var by := sz.y * 0.79
 		draw_rect(Rect2(bx - 6, by - 22, bw + 12, 42), Color(0.05, 0.06, 0.12, 0.88))
 		draw_rect(Rect2(bx - 6, by - 22, bw + 12, 42), Color(1.0, 0.85, 0.1), false, 2.0)
 		_draw_text_centered(font, Vector2(cx, by - 6), "PIT CREW SERVICE!", 9, Color(1.0, 0.92, 0.1))
@@ -212,10 +212,10 @@ func _draw() -> void:
 	elif pit_hint and fmod(_pulse_t, 0.5) < 0.3:
 		_draw_text_centered(font, Vector2(cx, sz.y * 0.27), "<< PIT LANE OPEN (LEFT) <<", 9, Color(1.0, 0.85, 0.1))
 
-	# 7. Rival Taunt Popup (OutRun-style bust + dialogue on left)
+	# 7. Rival Taunt Popup (OutRun-style bust + dialogue on left, below CAM/II buttons)
 	if _rival_timer > 0.0:
 		var rx := 12.0
-		var ry := 82.0
+		var ry := 94.0
 		draw_rect(Rect2(rx, ry, 210, 48), Color(0.08, 0.04, 0.14, 0.9))
 		draw_rect(Rect2(rx, ry, 210, 48), Color(1.0, 0.25, 0.25), false, 2.0)
 		if _portraits_tex:

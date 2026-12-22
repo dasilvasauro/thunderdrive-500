@@ -81,7 +81,7 @@ func _ready() -> void:
 	cam.far = 1600.0
 	add_child(cam)
 	cam.make_current()
-	_cam_pos_smooth = player.global_position - player.global_transform.basis.z * 8.0 + Vector3(0, 3.5, 0)
+	_cam_pos_smooth = player.global_position + player.global_transform.basis.z * 6.4 + Vector3(0, 2.45, 0)
 	_cam_look_smooth = player.global_position
 
 	# 5. HUD overlay

@@ -254,10 +254,15 @@ func _build_title() -> void:
 	var sub := Label.new()
 	sub.text = "ARCADE STOCK CAR RACING"
 	sub.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	sub.offset_left = -220; sub.offset_top = 176; sub.offset_right = 220; sub.offset_bottom = 194
+	sub.offset_left = -220; sub.offset_top = 180; sub.offset_right = 220; sub.offset_bottom = 198
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub.add_theme_font_size_override("font_size", 9)
 	sub.add_theme_color_override("font_color", Color(1.0, 0.92, 0.25))
+	sub.add_theme_color_override("font_outline_color", Color.BLACK)
+	sub.add_theme_constant_override("outline_size", 4)
+	sub.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+	sub.add_theme_constant_override("shadow_offset_x", 2)
+	sub.add_theme_constant_override("shadow_offset_y", 2)
 	_container.add_child(sub)
 
 	var start_b := _btn(">> PRESS START / RACE <<", Color(0.82, 0.14, 0.12), 12)
@@ -421,6 +426,8 @@ func _build_car_select() -> void:
 
 	var vpc := SubViewportContainer.new()
 	vpc.stretch = true
+	vpc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vpc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vp_frame.add_child(vpc)
 
 	_preview_vp = SubViewport.new()
@@ -446,9 +453,10 @@ func _build_car_select() -> void:
 
 	var pcam := Camera3D.new()
 	pcam.position = Vector3(0, 2.2, 5.6)
-	pcam.look_at(Vector3(0, 0.65, 0))
 	pcam.fov = 45.0
 	_preview_vp.add_child(pcam)
+	pcam.look_at(Vector3(0, 0.65, 0))
+	pcam.current = true
 
 	# Turntable disc
 	var disc := MeshInstance3D.new()
@@ -498,16 +506,27 @@ func _build_car_select() -> void:
 	cdesc.add_theme_color_override("font_color", Color(0.65, 0.92, 1.0))
 	right.add_child(cdesc)
 
-	# Stat bars
-	var stat_names: Array[String] = ["TOP SPEED", "ACCEL    ", "GRIP     ", "HANDLING "]
+	# Stat bars (ColorRect blocks since PressStart2P lacks ■/□ glyphs)
+	var stat_names: Array[String] = ["TOP SPEED", "ACCEL", "GRIP", "HANDLING"]
 	for si in 4:
 		var val: int = spec.bars[si]
-		var bar_str: String = stat_names[si] + " " + "■".repeat(val) + "□".repeat(5 - val)
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 4)
 		var sl := Label.new()
-		sl.text = bar_str
-		sl.add_theme_font_size_override("font_size", 8)
+		sl.text = stat_names[si]
+		sl.custom_minimum_size = Vector2(88, 12)
+		sl.add_theme_font_size_override("font_size", 7)
 		sl.add_theme_color_override("font_color", Color(0.3, 1.0, 0.45) if val >= 4 else Color.WHITE)
-		right.add_child(sl)
+		srow.add_child(sl)
+		for bi in 5:
+			var blk := ColorRect.new()
+			blk.custom_minimum_size = Vector2(22, 10)
+			if bi < val:
+				blk.color = Color(0.25, 1.0, 0.42) if val >= 4 else Color(1.0, 0.88, 0.15)
+			else:
+				blk.color = Color(0.15, 0.18, 0.3)
+			srow.add_child(blk)
+		right.add_child(srow)
 
 	# Livery selector (4 liveries per car!)
 	var liv_lbl := Label.new()
@@ -523,6 +542,10 @@ func _build_car_select() -> void:
 		var larr: Array = CarsData.PLAYER_LIVERIES[Game.car_index][li]
 		var lcol: Color = CarsData.PALETTE[larr[0]]
 		var lb := _btn("#%d" % int(larr[4]), lcol, 8)
+		if lcol.get_luminance() > 0.55:
+			lb.add_theme_color_override("font_color", Color(0.08, 0.08, 0.12))
+			lb.add_theme_color_override("font_hover_color", Color(0.08, 0.08, 0.12))
+			lb.add_theme_color_override("font_pressed_color", Color.WHITE)
 		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var lidx := li
 		lb.pressed.connect(func():

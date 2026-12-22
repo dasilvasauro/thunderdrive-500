@@ -88,9 +88,7 @@ func setup(baked: TrackData.BakedTrack, p_car_idx: int, p_livery: Dictionary,
 	visual.build(int(spec.model), livery, rival_data.name if is_rival else "")
 	add_child(visual)
 
-	if is_player:
-		_setup_player_audio()
-	else:
+	if not is_player:
 		var diff := Game.difficulty()
 		var base_pace: float = CarsData.DIFF_PACE[diff]
 		if is_rival:
@@ -101,6 +99,11 @@ func setup(baked: TrackData.BakedTrack, p_car_idx: int, p_livery: Dictionary,
 			_ai_aggr = randf_range(0.15, 0.55) * CarsData.DIFF_AGGR[diff]
 		_ai_lane = randf_range(-0.65, 0.65)
 		_ai_lane_timer = randf_range(1.5, 5.0)
+
+
+func _ready() -> void:
+	if is_player:
+		_setup_player_audio()
 
 
 func _setup_player_audio() -> void:
