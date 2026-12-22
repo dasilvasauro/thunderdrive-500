@@ -7,6 +7,12 @@ extends Node3D
 signal race_finished(result: Dictionary)
 signal restart_requested
 signal quit_requested
+signal demo_coin_inserted
+signal demo_finished
+
+var demo_mode := false
+var demo_track_index := -1
+var rules: Dictionary = {}
 
 var track: TrackData.BakedTrack
 var builder: TrackBuilder
@@ -35,10 +41,18 @@ var _last_rank := 1
 var _elim_next_lap := 2
 var _cam_shake := 0.0
 var _cam_mode := 0
+var _cam_fwd_smooth := Vector3.FORWARD
+var _cam_up_smooth := Vector3.UP
 var _cam_pos_smooth := Vector3.ZERO
 var _cam_look_smooth := Vector3.ZERO
 var _sparks: Array = [] # [{mi, mat, vel, life, max_life, ground_y, thick}]
-var _impact_flashes: Array = [] # [{sp, life, max_life, base_px}]
+var _impact_flashes: Array = [] # [{sp, mat, life, max_life, base_px}]
+var _pair_hit_cd := {} # "i_j" -> float
+var _debris: Array = [] # [{node, vel, rot_vel, life, max_life, ground_y, bounced}]
+var _fireballs: Array = [] # [{mi, mat, vel, life, max_life, start_s, end_s, kind}]
+var _shockwaves: Array = [] # [{mi, mat, life, max_life}]
+var _wreck_pos := Vector3.ZERO
+var _wreck_fwd := Vector3.FORWARD
 var _spark_mesh: ArrayMesh
 var _flare_tex: Texture2D
 var _scrape_spark_cd := 0.0
@@ -47,49 +61,69 @@ var _sunrays_mat: ShaderMaterial
 var _pit_alert_lap := -1
 var _pit_urgency := 0
 
+# Demo / Attract Mode director state
+var _demo_t := 0.0
+var _demo_cam_idx := 0
+var _demo_cam_t := 0.0
+var _demo_anchor := Vector3.ZERO
+var _demo_focus: CarController = null
+var _demo_overlay: Control = null
+var _demo_cam_lbl: Label = null
+var _demo_cta_btn: Control = null
+var _demo_pulse := 0.0
+
 
 func _ready() -> void:
-	_rng.seed = int(Time.get_ticks_msec()) ^ (Game.track_index * 7919)
+	var active_track_idx := demo_track_index if (demo_mode and demo_track_index >= 0) else Game.track_index
+	_rng.seed = int(Time.get_ticks_msec()) ^ (active_track_idx * 7919)
 	_flare_tex = Game.tex("flare.png")
 	_spark_mesh = _build_spark_mesh()
 	_cam_mode = int(Game.settings.camera)
 
 	# 1. Bake track & build 3D world
-	track = TrackData.bake(Game.track_index, 4.0)
+	track = TrackData.bake(active_track_idx, 4.0)
 	var player_liv := CarsData.livery_from_array(CarsData.PLAYER_LIVERIES[Game.car_index][Game.livery_choice])
 
 	builder = TrackBuilder.new()
 	builder.build(track, player_liv.c1)
 	add_child(builder)
 
-	# 2. Configure mode parameters
-	var grid_size := 20
-	match Game.mode:
-		Game.Mode.ARCADE:
-			grid_size = 20
-			total_laps = int(track.def.arcade_laps)
-			arcade_timer = float(track.def.start_time) * CarsData.DIFF_TIME[Game.difficulty()]
-		Game.Mode.ENDURANCE:
-			grid_size = 32
-			total_laps = 100
-			arcade_timer = 999.0
-		Game.Mode.ELIMINATION:
-			grid_size = 16
-			total_laps = 15
-			arcade_timer = 999.0
+	# 2. Configure active rules (or pure CPU demo!)
+	if demo_mode:
+		rules = {
+			"style": 0,
+			"laps": 99,
+			"grid_size": 20,
+			"damage_enabled": false,
+			"destruction_enabled": false,
+			"pit_enabled": false,
+			"fuel_enabled": false,
+			"timer_enabled": false,
+			"elimination": false,
+		}
+		_started = true
+		_rolling_t = 0.0
+	else:
+		rules = Game.get_active_rules(track.def)
 
-	# 3. Spawn unique-livery grid (Player + 6 Named Rivals spread across grid + competitive AI field)
+	var grid_size := int(rules.grid_size)
+	total_laps = int(rules.laps)
+	arcade_timer = float(track.def.start_time) * CarsData.DIFF_TIME[Game.difficulty()] if bool(rules.timer_enabled) else 999.0
+
+	# 3. Spawn unique-livery spread-out grid
 	_spawn_grid(grid_size, player_liv)
 
-	# 4. Camera (elevated Daytona USA chase framing!)
+	# 4. Camera (tight zero-lag Daytona USA framing!)
 	cam = Camera3D.new()
-	cam.fov = 68.0
+	cam.fov = 62.0
 	cam.near = 0.25
 	cam.far = 1600.0
 	add_child(cam)
 	cam.make_current()
-	_cam_pos_smooth = player.global_position + player.global_transform.basis.z * 4.85 + Vector3(0, 2.72, 0)
-	_cam_look_smooth = player.global_position - player.global_transform.basis.z * 18.0 + Vector3(0, 0.95, 0)
+	_cam_fwd_smooth = -player.global_transform.basis.z
+	_cam_up_smooth = player.global_transform.basis.y
+	_cam_pos_smooth = player.global_position - _cam_fwd_smooth * 3.7 + _cam_up_smooth * 2.08
+	_cam_look_smooth = player.global_position + _cam_fwd_smooth * 16.0 + _cam_up_smooth * 0.88
 
 	# 4b. Volumetric sunrays overlay (strictly BELOW HUD!)
 	var ray_layer := CanvasLayer.new()
@@ -105,7 +139,7 @@ func _ready() -> void:
 	ray_rect.material = _sunrays_mat
 	ray_layer.add_child(ray_rect)
 
-	# 5. HUD overlay
+	# 5. HUD overlay (hidden during Demo mode)
 	var canvas := CanvasLayer.new()
 	canvas.layer = 10
 	add_child(canvas)
@@ -114,7 +148,16 @@ func _ready() -> void:
 	hud.minimap_pts = _minimap_pts
 	hud.total_laps = total_laps
 	hud.total_cars = grid_size
-	hud.show_arcade_timer = (Game.mode == Game.Mode.ARCADE)
+	hud.show_arcade_timer = bool(rules.timer_enabled)
+	hud.show_fuel = bool(rules.fuel_enabled)
+	hud.show_damage = bool(rules.damage_enabled)
+	hud.is_elimination = bool(rules.elimination)
+	if Game.mode == Game.Mode.ENDURANCE:
+		hud.mode_title = "ENDURANCE 100"
+	elif Game.mode == Game.Mode.CUSTOM:
+		hud.mode_title = "PERSONALIZADO"
+	else:
+		hud.mode_title = "CORRIDA LIVRE"
 	hud.shift_up_pressed.connect(func(): player.try_shift(1))
 	hud.shift_down_pressed.connect(func(): player.try_shift(-1))
 	hud.camera_pressed.connect(_cycle_camera)
@@ -123,29 +166,33 @@ func _ready() -> void:
 	hud.restart_pressed.connect(func(): _cleanup(); restart_requested.emit())
 	hud.quit_pressed.connect(func(): _cleanup(); quit_requested.emit())
 	canvas.add_child(hud)
+	if demo_mode:
+		hud.visible = false
+		_build_demo_overlay()
+		_pick_demo_camera(0)
 
-	# 6. Ambient stadium crowd + Rock race music + Rolling Start intro!
+	# 6. Ambient stadium crowd + Rock race music
 	_crowd_snd = Audio.make_loop(self, "crowd_loop")
 	if _crowd_snd and _crowd_snd.stream:
-		_crowd_snd.volume_db = Audio.sfx_db() - 16.0
+		_crowd_snd.volume_db = Audio.sfx_db() - (22.0 if demo_mode else 16.0)
 		_crowd_snd.play()
 	Audio.play_music(track.def.music, 0.5)
-	Audio.voice("vo_rolling")
-	hud.show_banner("ROLLING START!", track.def.name, Color(1.0, 0.92, 0.1), 1.4)
+	if not demo_mode:
+		Audio.voice("vo_rolling")
+		hud.show_banner("LARGADA LANÇADA!", track.def.name, Color(1.0, 0.92, 0.1), 1.4)
 	_last_rank = cars.size()
 
 
 func _spawn_grid(grid_size: int, player_liv: Dictionary) -> void:
 	var used_keys := {}
 	var used_nums := {}
-	CarsData.register(player_liv, used_keys, used_nums)
+	if not demo_mode:
+		CarsData.register(player_liv, used_keys, used_nums)
 	for rv in CarsData.RIVALS:
 		var rliv := CarsData.livery_from_array(rv.liv)
 		CarsData.register(rliv, used_keys, used_nums)
 
-	# Place player near back-middle for thrilling arcade overtaking (like Daytona!)
-	var player_slot := mini(grid_size - 2, maxi(6, int(grid_size * 0.72)))
-	# Spread the 6 named rivals evenly across the ENTIRE grid instead of clustering P1-P6!
+	var player_slot := -1 if demo_mode else mini(grid_size - 2, maxi(3, int(grid_size * 0.72)))
 	var rival_slots := {}
 	var rival_fracs := [0.05, 0.19, 0.35, 0.50, 0.66, 0.82]
 	for ri in mini(CarsData.RIVALS.size(), rival_fracs.size()):
@@ -157,44 +204,129 @@ func _spawn_grid(grid_size: int, player_liv: Dictionary) -> void:
 		if not rival_slots.has(sl) and sl != player_slot:
 			rival_slots[sl] = ri
 
-	# Starting position is behind start/finish so the pack crosses the gantry on GO!
-	var lead_s := -115.0
+	var lead_s := 180.0 if demo_mode else -115.0
+	var base_hw := float(track.sample(lead_s).width)
+	var lanes: Array = [-5.4, 0.0, 5.4] if base_hw >= 13.5 else [-4.4, 4.4]
 	var name_idx := 0
 	for slot in grid_size:
-		var row := slot / 2
-		var col := slot % 2
-		var start_s := lead_s - float(row) * 9.5 - float(col) * 3.0
-		var start_lat := -3.4 if col == 0 else 3.4
+		var row := slot / lanes.size()
+		var col := slot % lanes.size()
+		var start_s := lead_s - float(row) * 15.0 - float(col) * 4.5
+		var start_lat := float(lanes[col])
+		var gfrac := float(slot) / float(maxi(1, grid_size - 1))
 
 		var car := CarController.new()
+		if demo_mode:
+			car.is_cpu_demo = true
 		if slot == player_slot:
-			car.setup(track, Game.car_index, player_liv, true, "PLAYER")
+			car.setup(track, Game.car_index, player_liv, true, "PILOTO", {}, gfrac, rules)
 			player = car
 		elif rival_slots.has(slot):
 			var rv: Dictionary = CarsData.RIVALS[rival_slots[slot]]
 			var rliv := CarsData.livery_from_array(rv.liv, true)
-			car.setup(track, int(rv.car), rliv, false, rv.name, rv)
+			car.setup(track, int(rv.car), rliv, false, rv.name, rv, gfrac, rules)
 		else:
 			var ai_model := _rng.randi_range(0, CarsData.CARS.size() - 1)
 			var ai_liv := CarsData.generate_unique_livery(_rng, used_keys, used_nums)
 			var dname: String = CarsData.DRIVER_NAMES[name_idx % CarsData.DRIVER_NAMES.size()]
 			name_idx += 1
-			var gfrac := float(slot) / float(maxi(1, grid_size - 1))
-			car.setup(track, ai_model, ai_liv, false, dname, {}, gfrac)
+			car.setup(track, ai_model, ai_liv, false, dname, {}, gfrac, rules)
 
 		add_child(car)
-		car.place_on_grid(start_s, start_lat, 42.0)
+		var init_spd := (66.0 + _rng.randf_range(-4.0, 6.0)) if demo_mode else 42.0
+		car.place_on_grid(start_s, start_lat, init_spd)
+		if demo_mode:
+			car.rolling_start = false
+			car.gear = 3
 		cars.append(car)
+
+	if demo_mode:
+		player = cars[0]
+		_demo_focus = cars[mini(2, cars.size() - 1)]
+
+
+func _build_demo_overlay() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 12
+	add_child(layer)
+
+	_demo_overlay = Control.new()
+	_demo_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_demo_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_demo_overlay)
+
+	# Full-screen invisible tap catcher to insert credit and exit demo immediately
+	var tap := Button.new()
+	tap.flat = true
+	tap.focus_mode = Control.FOCUS_NONE
+	tap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tap.pressed.connect(_on_demo_tap)
+	_demo_overlay.add_child(tap)
+
+	# Top-left live broadcast badge
+	var badge := ArcadeStyle.make_panel(Vector2(256, 42),
+		Color("d82424"), Color("8e1014"), Color("480608"), true, false, Color("ffd428"))
+	badge.position = Vector2(14, 12)
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_demo_overlay.add_child(badge)
+
+	var title := ArcadeStyle.make_label("MODO DEMO  •  " + str(track.def.id).to_upper(), 11, Color.WHITE, Color("ffe248"), 3, true, HORIZONTAL_ALIGNMENT_LEFT)
+	title.position = Vector2(24, 16)
+	title.size = Vector2(236, 18)
+	_demo_overlay.add_child(title)
+
+	_demo_cam_lbl = ArcadeStyle.make_label("CÂMERA: TRANSMISSÃO", 8, Color("ffd868"), Color("ff8c18"), 2, false, HORIZONTAL_ALIGNMENT_LEFT)
+	_demo_cam_lbl.position = Vector2(24, 33)
+	_demo_cam_lbl.size = Vector2(236, 16)
+	_demo_overlay.add_child(_demo_cam_lbl)
+
+	# Top-right credits chip
+	var cr_bg := ArcadeStyle.make_panel(Vector2(118, 28),
+		Color("1a2444"), Color("0e1428"), Color("060812"), true, false, Color("ffd428"))
+	cr_bg.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	cr_bg.offset_left = -132; cr_bg.offset_top = 14; cr_bg.offset_right = -14; cr_bg.offset_bottom = 42
+	cr_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_demo_overlay.add_child(cr_bg)
+
+	var cr_lbl := ArcadeStyle.make_label("CRÉDITOS: %d" % Game.credits, 10, Color("ffe868"), Color("ff9218"), 2, false)
+	cr_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	cr_lbl.offset_left = -132; cr_lbl.offset_top = 14; cr_lbl.offset_right = -14; cr_lbl.offset_bottom = 42
+	_demo_overlay.add_child(cr_lbl)
+
+	# Pulsing centered Insert Coin CTA at bottom
+	_demo_cta_btn = ArcadeStyle.make_button("TOQUE PARA INSERIR CRÉDITOS", Vector2(360, 40),
+		Color("ffb420"), Color("e05e0a"), Color("6c1802"), 13, true, true, Color("ffe868"),
+		Color.WHITE, Color("fff088"))
+	_demo_cta_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_demo_cta_btn.offset_left = -180; _demo_cta_btn.offset_top = -54; _demo_cta_btn.offset_right = 180; _demo_cta_btn.offset_bottom = -14
+	_demo_cta_btn.pivot_offset = Vector2(180, 20)
+	_demo_cta_btn.pressed.connect(_on_demo_tap)
+	_demo_overlay.add_child(_demo_cta_btn)
+
+
+func _on_demo_tap() -> void:
+	if not demo_mode:
+		return
+	Game.insert_credit()
+	Audio.sfx("coin_in", 0.0)
+	Audio.voice("vo_coin")
+	Haptics.pulse(35, 0.85, 2)
+	_cleanup()
+	demo_coin_inserted.emit()
 
 
 func _cycle_camera() -> void:
+	if demo_mode:
+		return
 	_cam_mode = (_cam_mode + 1) % 4
 	Game.settings.camera = _cam_mode
-	var names := ["DAYTONA CHASE", "FAR CHASE", "HOOD CAM", "BUMPER CAM"]
+	var names := ["PERSEGUIÇÃO", "DISTANTE", "CÂMERA CAPÔ", "PARA-CHOQUE"]
 	hud.show_banner(names[_cam_mode], "", Color.CYAN, 0.8)
 
 
 func _set_paused(p: bool) -> void:
+	if demo_mode:
+		return
 	_paused = p
 	hud.set_paused(p)
 	if p:
@@ -210,17 +342,35 @@ func _cleanup() -> void:
 
 
 func _process(delta: float) -> void:
-	if Input.is_action_just_pressed("pause") and not _ended:
-		_set_paused(not _paused)
-	if Input.is_action_just_pressed("view") and not _paused:
-		_cycle_camera()
-	if _paused:
-		return
+	if demo_mode:
+		_demo_pulse += delta
+		_demo_t += delta
+		_demo_cam_t += delta
+		if _demo_cta_btn:
+			var s_mul := 1.0 + sin(_demo_pulse * 5.2) * 0.035
+			_demo_cta_btn.scale = Vector2(s_mul, s_mul)
+		if Input.is_action_just_pressed("menu_accept"):
+			_on_demo_tap()
+			return
+		if _demo_t >= 22.0:
+			_cleanup()
+			demo_finished.emit()
+			return
+		if _demo_cam_t >= 4.5:
+			_demo_cam_t = 0.0
+			_pick_demo_camera((_demo_cam_idx + 1) % 4)
+	else:
+		if Input.is_action_just_pressed("pause") and not _ended:
+			_set_paused(not _paused)
+		if Input.is_action_just_pressed("view") and not _paused:
+			_cycle_camera()
+		if _paused:
+			return
 
 	var dt := minf(delta, 0.05)
 
-	# 1. Rolling start countdown (3 - 2 - 1 - GREEN FLAG!)
-	if not _started:
+	# 1. Rolling start countdown (3 - 2 - 1 - BANDEIRA VERDE!)
+	if not _started and not demo_mode:
 		_rolling_t -= dt
 		if _rolling_t <= 2.6 and _rolling_stage == 0:
 			_rolling_stage = 1
@@ -228,7 +378,7 @@ func _process(delta: float) -> void:
 			Audio.sfx("beep_count", 0.0, 0.95)
 			Audio.voice("vo_get_ready")
 			Haptics.countdown_beep()
-			hud.show_banner("3", "GET READY!", Color(1.0, 0.2, 0.15), 0.85)
+			hud.show_banner("3", "PREPARE-SE!", Color(1.0, 0.2, 0.15), 0.85)
 		elif _rolling_t <= 1.7 and _rolling_stage == 1:
 			_rolling_stage = 2
 			builder.set_start_lights(2)
@@ -247,7 +397,7 @@ func _process(delta: float) -> void:
 			Audio.sfx("beep_go", 1.0)
 			Audio.voice("vo_go")
 			Haptics.green_flag()
-			hud.show_banner("GO! GO! GO!", "GREEN FLAG!", Color(0.2, 1.0, 0.3), 1.4)
+			hud.show_banner("VAI! VAI! VAI!", "BANDEIRA VERDE!", Color(0.2, 1.0, 0.3), 1.4)
 			for c in cars:
 				c.rolling_start = false
 
@@ -255,45 +405,60 @@ func _process(delta: float) -> void:
 	for c in cars:
 		c.step_physics(dt, cars, player)
 
-	# 3. Car-to-car arcade collisions
+	# 3. Decay pair hit cooldowns & resolve elastic car-to-car arcade collisions
+	var dead_keys := []
+	for pk in _pair_hit_cd:
+		_pair_hit_cd[pk] = float(_pair_hit_cd[pk]) - dt
+		if float(_pair_hit_cd[pk]) <= 0.0:
+			dead_keys.append(pk)
+	for pk in dead_keys:
+		_pair_hit_cd.erase(pk)
+
 	if _started:
 		_resolve_car_collisions()
 
-	# 4. Race timer, laps, checkpoints & mode rules
-	if _started and not _ended:
-		race_time += dt
-		_update_race_progress(dt)
-	elif _ended:
-		_end_delay -= dt
-		if _end_delay <= 0.0:
-			_finish_to_results()
+	# 3b. Check car destruction trigger (Endurance default ON, or Custom / Settings ON)
+	if (not demo_mode) and (not _ended) and bool(rules.get("destruction_enabled", false)) and player.body_health <= 0.001 and not player.destroyed:
+		_trigger_car_destruction(player)
 
-	# 6. Wall-scrape sparks, camera, scenery (with pit urgency beacons) & HUD
-	if _scrape_spark_cd > 0.0:
-		_scrape_spark_cd -= dt
-	if player and player.scraping_wall and player.speed > 18.0 and _scrape_spark_cd <= 0.0:
+	# 4. Race timer, laps, checkpoints & mode rules
+	if not demo_mode:
+		if _started and not _ended:
+			race_time += dt
+			_update_race_progress(dt)
+		elif _ended:
+			_end_delay -= dt
+			if _end_delay <= 0.0:
+				_finish_to_results()
+
+	# 6. Wall-scrape sparks, explosion debris/fireballs, camera, scenery & HUD
+	if (not demo_mode) and player and (not player.destroyed) and player.scraping_wall and player.speed > 18.0 and _scrape_spark_cd <= 0.0:
 		_scrape_spark_cd = 0.035
 		var side_sign := signf(player.lat)
 		var pb := player.global_transform.basis
 		var sp_pos := player.global_position + pb.x * (side_sign * 1.05) + pb.y * 0.42
 		var b_vel := (-pb.z) * player.speed
 		_spawn_sparks(sp_pos, _rng.randi_range(2, 4), b_vel, -pb.x * side_sign, 0.45, player.global_position.y + 0.08)
+	elif _scrape_spark_cd > 0.0:
+		_scrape_spark_cd -= dt
 
 	_update_sparks(dt)
+	_update_explosion_fx(dt)
 	_update_camera(dt)
-	_update_hud()
-	builder.update_scenery(dt, cam.global_position, _ended, _pit_urgency)
+	if not demo_mode:
+		_update_hud()
+	builder.update_scenery(dt, cam.global_position, _ended and not player.destroyed, _pit_urgency)
 
 
 func _resolve_car_collisions() -> void:
 	var n := cars.size()
 	for i in n:
 		var a := cars[i]
-		if a.eliminated or a.in_pit:
+		if a.eliminated or a.in_pit or a.destroyed:
 			continue
 		for j in range(i + 1, n):
 			var b := cars[j]
-			if b.eliminated or b.in_pit:
+			if b.eliminated or b.in_pit or b.destroyed:
 				continue
 			var ds := b.s - a.s
 			if ds < -track.length * 0.5:
@@ -303,25 +468,60 @@ func _resolve_car_collisions() -> void:
 			if absf(ds) < 4.55:
 				var dlat := b.lat - a.lat
 				if absf(dlat) < 2.15:
-					# Push apart smoothly
-					var push_lat := (2.18 - absf(dlat)) * 0.52 * (1.0 if dlat >= 0.0 else -1.0)
+					var sep_sign := 1.0 if dlat >= 0.0 else -1.0
+					if absf(dlat) < 0.05:
+						sep_sign = -1.0 if a.lat > b.lat else 1.0
 					var ma := float(a.spec.mass)
 					var mb := float(b.spec.mass)
 					var inv_sum := 1.0 / (ma + mb)
+
+					# Full 1.04x mass-weighted lateral separation so cars never glue together!
+					var push_lat := (2.18 - absf(dlat)) * 1.04 * sep_sign
 					a.lat -= push_lat * (mb * inv_sum)
 					b.lat += push_lat * (ma * inv_sum)
-					# Longitudinal bump transfer
+
+					# Elastic lateral rebound impulse + subtle yaw nudge
+					var a_lvel := sin(a.heading) * a.speed + a.lat_bump_vel
+					var b_lvel := sin(b.heading) * b.speed + b.lat_bump_vel
+					var closing_lat := maxf(0.0, (a_lvel - b_lvel) * sep_sign)
+					var sep_imp := clampf(closing_lat * 0.65 + 4.5, 4.5, 13.0)
+					a.lat_bump_vel -= sep_sign * sep_imp * (mb * inv_sum)
+					b.lat_bump_vel += sep_sign * sep_imp * (ma * inv_sum)
+					a.heading = clampf(a.heading - sep_sign * 0.055, -0.82, 0.82)
+					b.heading = clampf(b.heading + sep_sign * 0.055, -0.82, 0.82)
+
+					# Rear-end forward shunt (car behind slows, car ahead gets pushed!)
 					var dv := b.speed - a.speed
-					if absf(ds) > 2.2:
-						var avg := (a.speed * ma + b.speed * mb) * inv_sum
-						a.speed = lerpf(a.speed, avg, 0.35)
-						b.speed = lerpf(b.speed, avg, 0.35)
-					var impact := clampf((absf(dv) + absf(push_lat) * 6.0) / 18.0, 0.15, 1.0)
-					if a.is_player or b.is_player:
+					if absf(ds) > 2.25:
+						var rel_v := (a.speed - b.speed) * (1.0 if ds > 0.0 else -1.0)
+						if rel_v > 0.0:
+							var shunt := clampf(rel_v * 0.55, 2.5, 16.0)
+							if ds > 0.0: # b is ahead of a
+								a.speed = maxf(0.0, a.speed - shunt * (mb * inv_sum))
+								b.speed = b.speed + shunt * (ma * inv_sum) * 0.65
+							else: # a is ahead of b
+								b.speed = maxf(0.0, b.speed - shunt * (ma * inv_sum))
+								a.speed = a.speed + shunt * (mb * inv_sum) * 0.65
+
+					var pair_key := "%d_%d" % [i, j]
+					if _pair_hit_cd.has(pair_key):
+						continue
+					_pair_hit_cd[pair_key] = 0.22
+
+					var impact := clampf((absf(dv) + closing_lat * 1.4 + absf(push_lat) * 3.0) / 20.0, 0.15, 1.0)
+					if (not demo_mode) and (a.is_player or b.is_player):
 						var other := b if a.is_player else a
-						player.body_health = maxf(0.15, player.body_health - impact * 0.05)
-						_cam_shake = maxf(_cam_shake, impact * 0.65)
-						Audio.sfx("crash_heavy" if impact > 0.6 else "crash_light", -2.0, randf_range(0.9, 1.15))
+						var p_ds := other.s - player.s
+						if p_ds < -track.length * 0.5:
+							p_ds += track.length
+						elif p_ds > track.length * 0.5:
+							p_ds -= track.length
+						var zone := "right" if other.lat >= player.lat else "left"
+						if absf(p_ds) > 2.4:
+							zone = "front" if p_ds > 0.0 else "rear"
+						player.apply_zone_damage(zone, impact * 0.014)
+						_cam_shake = maxf(_cam_shake, impact * 0.60)
+						Audio.sfx("crash_heavy" if impact > 0.62 else "crash_light", -2.0, randf_range(0.9, 1.15))
 						Haptics.bump(impact)
 						var c_pos := (a.global_position + b.global_position) * 0.5 + Vector3(0, 0.62, 0)
 						var b_vel := (-player.global_transform.basis.z) * player.speed
@@ -336,8 +536,283 @@ func _resolve_car_collisions() -> void:
 							hud.show_rival_taunt(other.rival_data.name, taunts[_rng.randi_range(0, taunts.size() - 1)], int(other.rival_data.portrait))
 
 
+func _make_puff_tex(inner: Color, mid: Color, outer: Color) -> ImageTexture:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var dx := (float(x) - 31.5) / 31.5
+			var dy := (float(y) - 31.5) / 31.5
+			var d := sqrt(dx * dx + dy * dy)
+			var c: Color
+			if d < 0.35:
+				c = inner.lerp(mid, d / 0.35)
+			elif d < 0.78:
+				c = mid.lerp(outer, (d - 0.35) / 0.43)
+			else:
+				c = outer
+				c.a = lerpf(outer.a, 0.0, clampf((d - 0.78) / 0.22, 0.0, 1.0))
+			if d > 1.0:
+				c.a = 0.0
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
+
+
+func _trigger_car_destruction(car: CarController) -> void:
+	car.destroyed = true
+	car.eliminated = true
+	car.body_health = 0.0
+	car.dmg_front = 0.0
+	car.dmg_rear = 0.0
+	car.dmg_left = 0.0
+	car.dmg_right = 0.0
+	car.stop_audio()
+	if car.visual:
+		car.visual.visible = false
+	_wreck_pos = car.global_position
+	_wreck_fwd = -car.global_transform.basis.z
+	var gy := _wreck_pos.y + 0.08
+
+	Audio.sfx("firework_boom", 2.0, 0.55)
+	Audio.sfx("crash_heavy", 1.5, 0.70)
+	Audio.sfx("backfire", 0.0, 0.62)
+	Audio.sfx("eliminated", -1.0, 0.85)
+	Haptics.crash(1.0)
+	_cam_shake = 2.2
+
+	# 1. Molten spark geyser upward & outward
+	_spawn_sparks(_wreck_pos + Vector3(0, 0.7, 0), 55, _wreck_fwd * (car.speed * 0.25), Vector3.UP, 1.0, gy)
+
+	# 2. Soft billboarded radial fireball puffs (vivid yellow -> fiery orange -> crimson edge!)
+	var fire_tex := _make_puff_tex(
+		Color(1.0, 0.96, 0.65, 1.0),
+		Color(1.0, 0.48, 0.06, 0.94),
+		Color(0.75, 0.12, 0.02, 0.0))
+	var smoke_tex := _make_puff_tex(
+		Color(0.14, 0.12, 0.12, 0.82),
+		Color(0.22, 0.18, 0.16, 0.58),
+		Color(0.10, 0.08, 0.08, 0.0))
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+
+	for k in 14:
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = fire_tex
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(1.0, 0.95, 0.85, 0.98)
+		mi.material_override = mat
+		var ang := (TAU / 14.0) * float(k) + _rng.randf_range(-0.2, 0.2)
+		var out_spd := _rng.randf_range(4.5, 15.0) if k > 2 else _rng.randf_range(0.5, 3.0)
+		var up_spd := _rng.randf_range(6.0, 16.5)
+		mi.position = _wreck_pos + Vector3(cos(ang) * 0.8, _rng.randf_range(0.6, 1.6), sin(ang) * 0.8)
+		add_child(mi)
+		var life := _rng.randf_range(0.75, 1.45)
+		_fireballs.append({
+			"mi": mi,
+			"mat": mat,
+			"vel": _wreck_fwd * (car.speed * 0.12) + Vector3(cos(ang) * out_spd, up_spd, sin(ang) * out_spd),
+			"life": life,
+			"max_life": life,
+			"start_s": _rng.randf_range(2.0, 3.4),
+			"end_s": _rng.randf_range(6.5, 9.8),
+			"kind": 0, # fireball
+		})
+
+	# 3. Dark billowing rising smoke plumes
+	for k in 12:
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = smoke_tex
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(1.0, 1.0, 1.0, 0.82)
+		mi.material_override = mat
+		var ang := (TAU / 12.0) * float(k) + _rng.randf_range(-0.25, 0.25)
+		var out_spd := _rng.randf_range(3.0, 10.5)
+		mi.position = _wreck_pos + Vector3(cos(ang) * 1.1, _rng.randf_range(1.2, 2.8), sin(ang) * 1.1)
+		add_child(mi)
+		var life := _rng.randf_range(1.8, 3.2)
+		_fireballs.append({
+			"mi": mi,
+			"mat": mat,
+			"vel": _wreck_fwd * (car.speed * 0.08) + Vector3(cos(ang) * out_spd, _rng.randf_range(7.0, 14.5), sin(ang) * out_spd),
+			"life": life,
+			"max_life": life,
+			"start_s": _rng.randf_range(2.8, 4.2),
+			"end_s": _rng.randf_range(8.5, 12.0),
+			"kind": 1, # smoke
+		})
+
+	# 4. Two expanding horizontal ground shockwave rings
+	for k in 2:
+		var ring := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.86
+		tm.outer_radius = 1.0
+		tm.rings = 24
+		tm.ring_segments = 6
+		ring.mesh = tm
+		var rmat := StandardMaterial3D.new()
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.albedo_color = Color(1.0, 0.56, 0.12, 0.90) if k == 0 else Color(1.0, 0.88, 0.35, 0.82)
+		ring.material_override = rmat
+		ring.position = _wreck_pos + Vector3(0, 0.25 + float(k) * 0.65, 0)
+		add_child(ring)
+		var rlife := 0.65 + float(k) * 0.28
+		_shockwaves.append({"mi": ring, "mat": rmat, "life": rlife, "max_life": rlife})
+
+	# 5. Eighteen flying tumbling 3D car parts (hood, roof, spoiler, doors, bumpers, engine, 4 wheels, shards)!
+	var c1: Color = car.livery.c1
+	var c2: Color = car.livery.c2
+	var c3: Color = car.livery.c3
+	var metal := Color(0.18, 0.20, 0.24)
+	var tire_tex := Game.tex("car_tire.png", true)
+
+	var part_specs := [
+		["box", Vector3(1.55, 0.16, 1.45), c1, Vector3(0, 0.95, -1.2)],      # hood
+		["box", Vector3(1.38, 0.14, 1.50), c2, Vector3(0, 1.38, 0.1)],       # roof
+		["box", Vector3(1.88, 0.28, 0.14), c2, Vector3(0, 1.05, 2.2)],       # NASCAR spoiler
+		["box", Vector3(0.16, 0.62, 1.45), c1, Vector3(-0.98, 0.66, 0.0)],   # left door
+		["box", Vector3(0.16, 0.62, 1.45), c1, Vector3(0.98, 0.66, 0.0)],    # right door
+		["box", Vector3(1.82, 0.36, 0.44), c3, Vector3(0, 0.48, -2.2)],      # front bumper
+		["box", Vector3(1.82, 0.38, 0.40), c3, Vector3(0, 0.50, 2.2)],       # rear bumper
+		["box", Vector3(0.82, 0.62, 0.92), Color("ff6418"), Vector3(0, 0.68, -1.0)], # glowing engine block
+		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(-1.05, 0.40, -1.35)],
+		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(1.05, 0.40, -1.35)],
+		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(-1.05, 0.40, 1.35)],
+		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(1.05, 0.40, 1.35)],
+	]
+	for _s in 6:
+		var sc: Color = [c1, c2, c3, metal][_rng.randi_range(0, 3)]
+		part_specs.append(["box", Vector3(_rng.randf_range(0.40, 0.85), 0.14, _rng.randf_range(0.48, 0.98)), sc,
+			Vector3(_rng.randf_range(-0.9, 0.9), _rng.randf_range(0.5, 1.2), _rng.randf_range(-1.6, 1.6))])
+
+	var cb := car.global_transform.basis
+	var p_i := 0
+	for ps in part_specs:
+		var pmi := MeshInstance3D.new()
+		var pmat := StandardMaterial3D.new()
+		pmat.roughness = 0.42
+		pmat.metallic = 0.35
+		if ps[0] == "wheel":
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.38
+			cm.bottom_radius = 0.38
+			cm.height = 0.36
+			cm.radial_segments = 12
+			pmi.mesh = cm
+			pmat.albedo_texture = tire_tex
+			pmat.albedo_color = Color(0.95, 0.95, 0.95)
+		else:
+			var bm := BoxMesh.new()
+			bm.size = ps[1]
+			pmi.mesh = bm
+			pmat.albedo_color = ps[2]
+			if ps[2] == Color("ff6418"):
+				pmat.emission_enabled = true
+				pmat.emission = Color("ff4808")
+				pmat.emission_energy_multiplier = 2.4
+		pmi.material_override = pmat
+		pmi.position = _wreck_pos + cb * (ps[3] as Vector3)
+		pmi.rotation = Vector3(_rng.randf_range(0, TAU), _rng.randf_range(0, TAU), _rng.randf_range(0, TAU))
+		add_child(pmi)
+		var ang := (TAU / float(part_specs.size())) * float(p_i) + _rng.randf_range(-0.18, 0.18)
+		p_i += 1
+		var rad_spd := _rng.randf_range(9.5, 19.5)
+		var up_spd := _rng.randf_range(11.0, 22.0)
+		var pvel := _wreck_fwd * (car.speed * _rng.randf_range(0.18, 0.42)) + Vector3(cos(ang) * rad_spd, up_spd, sin(ang) * rad_spd)
+		var rvel := Vector3(_rng.randf_range(-12.0, 12.0), _rng.randf_range(-12.0, 12.0), _rng.randf_range(-12.0, 12.0))
+		_debris.append({
+			"node": pmi,
+			"vel": pvel,
+			"rot_vel": rvel,
+			"life": _rng.randf_range(3.2, 4.5),
+			"max_life": 4.5,
+			"ground_y": gy + 0.18,
+			"bounced": false,
+		})
+
+	_trigger_end(false, "CARRO DESTRUÍDO!")
+	_end_delay = 4.2
+
+
+func _update_explosion_fx(dt: float) -> void:
+	var fi := 0
+	while fi < _fireballs.size():
+		var f: Dictionary = _fireballs[fi]
+		f.life -= dt
+		if f.life <= 0.0:
+			(f.mi as Node).queue_free()
+			_fireballs.remove_at(fi)
+			continue
+		var t := clampf(1.0 - float(f.life) / float(f.max_life), 0.0, 1.0)
+		var vel: Vector3 = f.vel
+		vel *= maxf(0.0, 1.0 - (2.2 if int(f.kind) == 0 else 1.5) * dt)
+		if int(f.kind) == 1:
+			vel.y += 2.6 * dt
+		f.vel = vel
+		var mi: MeshInstance3D = f.mi
+		mi.position += vel * dt
+		var sc := lerpf(float(f.start_s), float(f.end_s), ease(t, 0.45))
+		mi.scale = Vector3.ONE * sc
+		var mat: StandardMaterial3D = f.mat
+		if int(f.kind) == 0:
+			var col := Color(1.0, 0.96, 0.78).lerp(Color(0.95, 0.28, 0.04), clampf(t * 1.25, 0.0, 1.0))
+			var fade := 1.0 - smoothstep(0.45, 1.0, t)
+			mat.albedo_color = Color(col.r, col.g, col.b, fade * 0.95)
+		else:
+			mat.albedo_color.a = (1.0 - smoothstep(0.25, 1.0, t)) * 0.78
+		fi += 1
+
+	var si := 0
+	while si < _shockwaves.size():
+		var sw: Dictionary = _shockwaves[si]
+		sw.life -= dt
+		if sw.life <= 0.0:
+			(sw.mi as Node).queue_free()
+			_shockwaves.remove_at(si)
+			continue
+		var t := clampf(1.0 - float(sw.life) / float(sw.max_life), 0.0, 1.0)
+		var mi: MeshInstance3D = sw.mi
+		var sc := lerpf(1.0, 18.0, ease(t, 0.35))
+		mi.scale = Vector3(sc, 0.35, sc)
+		(sw.mat as StandardMaterial3D).albedo_color.a = (1.0 - t) * 0.85
+		si += 1
+
+	var di := 0
+	while di < _debris.size():
+		var d: Dictionary = _debris[di]
+		d.life -= dt
+		if d.life <= 0.0:
+			(d.node as Node).queue_free()
+			_debris.remove_at(di)
+			continue
+		var vel: Vector3 = d.vel
+		vel.y -= 24.0 * dt
+		var node: MeshInstance3D = d.node
+		node.position += vel * dt
+		node.rotation += (d.rot_vel as Vector3) * dt
+		var gy: float = d.ground_y
+		if node.position.y < gy:
+			node.position.y = gy
+			if not bool(d.bounced):
+				d.bounced = true
+				_spawn_sparks(node.position, 4, vel * 0.35, Vector3.UP, 0.45, gy - 0.08)
+			vel.y = absf(vel.y) * 0.46
+			vel.x *= 0.72
+			vel.z *= 0.72
+			d.rot_vel = (d.rot_vel as Vector3) * 0.68
+		d.vel = vel
+		di += 1
+
+
 func _update_race_progress(dt: float) -> void:
-	# Compute live ranking sorted by total_s descending
 	var alive: Array[CarController] = []
 	for c in cars:
 		if not c.eliminated:
@@ -347,7 +822,6 @@ func _update_race_progress(dt: float) -> void:
 	var p_rank := alive.find(player) + 1
 	if p_rank < _last_rank and _last_rank <= alive.size():
 		Audio.sfx("overtake", -4.0)
-	# Rival overtake taunt check
 	if p_rank > _last_rank and p_rank >= 2:
 		var ahead := alive[p_rank - 2]
 		if ahead.is_rival and ahead._taunt_cd <= 0.0:
@@ -357,7 +831,6 @@ func _update_race_progress(dt: float) -> void:
 			hud.show_rival_taunt(ahead.rival_data.name, taunts[_rng.randi_range(0, taunts.size() - 1)], int(ahead.rival_data.portrait))
 	_last_rank = p_rank
 
-	# Lap counting (monotonic total_s >= lap * track.length)
 	var new_lap := maxi(1, int(floor(player.total_s / track.length)) + 1)
 	if new_lap > player.lap:
 		var this_lap := race_time - lap_start_time
@@ -367,42 +840,39 @@ func _update_race_progress(dt: float) -> void:
 				best_lap_time = this_lap
 			if Game.submit_lap(Game.track_index, this_lap):
 				Audio.sfx("jingle_record", -2.0)
-				hud.show_banner("NEW LAP RECORD!", Game.format_time(this_lap), Color(0.3, 1.0, 0.9), 2.0)
+				hud.show_banner("NOVO RECORDE DE VOLTA!", Game.format_time(this_lap), Color(0.3, 1.0, 0.9), 2.0)
 		player.lap = new_lap
 		_next_cp_idx = 0
 
-		# Check Elimination mode!
-		if Game.mode == Game.Mode.ELIMINATION and alive.size() > 1 and player.lap >= _elim_next_lap:
+		if bool(rules.elimination) and alive.size() > 1 and player.lap >= _elim_next_lap:
 			_elim_next_lap = player.lap + 1
 			var last_car: CarController = alive[-1]
 			last_car.eliminated = true
 			Audio.sfx("eliminated", 0.0)
 			Audio.voice("vo_eliminated")
 			if last_car == player:
-				_trigger_end(false, "ELIMINATED!")
+				_trigger_end(false, "ELIMINADO!")
 				return
 			else:
-				hud.show_banner("ELIMINATED!", last_car.driver_name + " OUT!", Color(1.0, 0.2, 0.2), 2.0)
+				hud.show_banner("ELIMINADO!", last_car.driver_name + " FORA!", Color(1.0, 0.2, 0.2), 2.0)
 				if alive.size() - 1 == 1:
-					_trigger_end(true, "LAST CAR STANDING!")
+					_trigger_end(true, "ÚLTIMO SOBREVIVENTE!")
 					return
 
-		# Check Race Finish!
 		if player.lap > total_laps:
 			player.lap = total_laps
-			_trigger_end(true, "CHECKERED FLAG!")
+			_trigger_end(true, "BANDEIRA QUADRICULADA!")
 			return
 		elif player.lap == total_laps:
 			Audio.sfx("lap", 0.0)
 			Audio.voice("vo_final_lap")
 			Audio.sfx("crowd_cheer", -4.0)
-			hud.show_banner("FINAL LAP!", "PUSH IT TO THE LIMIT!", Color(1.0, 0.85, 0.1), 2.2)
+			hud.show_banner("ÚLTIMA VOLTA!", "ACELERE TUDO!", Color(1.0, 0.85, 0.1), 2.2)
 		else:
 			Audio.sfx("lap", -2.0)
-			hud.show_banner("LAP %d / %d" % [player.lap, total_laps], "LAP " + Game.format_time(this_lap), Color.WHITE, 1.4)
+			hud.show_banner("VOLTA %d / %d" % [player.lap, total_laps], "VOLTA " + Game.format_time(this_lap), Color.WHITE, 1.4)
 
-	# Arcade Mode Checkpoints & Countdown Timer
-	if Game.mode == Game.Mode.ARCADE:
+	if bool(rules.timer_enabled):
 		var prev_sec := int(ceil(arcade_timer))
 		arcade_timer -= dt
 		var cur_sec := int(ceil(arcade_timer))
@@ -419,10 +889,10 @@ func _update_race_progress(dt: float) -> void:
 				arcade_timer += bonus
 				Audio.sfx("time_extend", 0.0)
 				Audio.voice("vo_time_extended")
-				hud.show_banner("TIME EXTENDED!", "+%d SEC" % int(bonus), Color(0.2, 1.0, 0.4), 1.6)
+				hud.show_banner("TEMPO ESTENDIDO!", "+%d SEG" % int(bonus), Color(0.2, 1.0, 0.4), 1.6)
 		if arcade_timer <= 0.0:
 			arcade_timer = 0.0
-			_trigger_end(false, "TIME OVER!")
+			_trigger_end(false, "TEMPO ESGOTADO!")
 
 
 func _trigger_end(won_finish: bool, headline: String) -> void:
@@ -435,11 +905,11 @@ func _trigger_end(won_finish: bool, headline: String) -> void:
 		Audio.sfx("crowd_cheer", -2.0)
 		Audio.voice("vo_winner" if _last_rank == 1 else "vo_checkered")
 		Haptics.checkered()
-		hud.show_banner(headline, "FINISHED P%d!" % _last_rank, Color(1.0, 0.92, 0.1), 3.4)
+		hud.show_banner(headline, "CHEGOU EM P%d!" % _last_rank, Color(1.0, 0.92, 0.1), 3.4)
 	else:
 		Audio.sfx("jingle_gameover", 0.0)
-		Audio.voice("vo_time_over" if headline == "TIME OVER!" else "vo_game_over")
-		hud.show_banner(headline, "BETTER LUCK NEXT TIME", Color(1.0, 0.2, 0.15), 3.4)
+		Audio.voice("vo_time_over" if headline == "TEMPO ESGOTADO!" else "vo_game_over")
+		hud.show_banner(headline, "TENTE NOVAMENTE!", Color(1.0, 0.2, 0.15), 3.4)
 
 	Game.last_result = {
 		"completed": won_finish,
@@ -459,12 +929,10 @@ func _finish_to_results() -> void:
 
 
 func _build_spark_mesh() -> ArrayMesh:
-	# Crossed horizontal & vertical elongated diamond quads visible sharply from every camera angle
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var w := 0.042
 	var half_l := 0.5
-	# Horizontal diamond
 	var p_tip := Vector3(0.0, 0.0, -half_l)
 	var p_tail := Vector3(0.0, 0.0, half_l)
 	var p_l := Vector3(-w, 0.0, 0.0)
@@ -472,7 +940,6 @@ func _build_spark_mesh() -> ArrayMesh:
 	st.set_normal(Vector3.UP)
 	st.add_vertex(p_tip); st.add_vertex(p_r); st.add_vertex(p_tail)
 	st.add_vertex(p_tip); st.add_vertex(p_tail); st.add_vertex(p_l)
-	# Vertical diamond
 	var p_t := Vector3(0.0, w, 0.0)
 	var p_b := Vector3(0.0, -w, 0.0)
 	st.set_normal(Vector3.RIGHT)
@@ -482,7 +949,6 @@ func _build_spark_mesh() -> ArrayMesh:
 
 
 func _spawn_sparks(pos: Vector3, count: int, base_vel := Vector3.ZERO, burst_dir := Vector3.ZERO, impact := 0.6, ground_y := 0.0) -> void:
-	# Short additive white-hot impact core bloom
 	if impact >= 0.25 and _flare_tex:
 		var fl := Sprite3D.new()
 		fl.texture = _flare_tex
@@ -502,9 +968,8 @@ func _spawn_sparks(pos: Vector3, count: int, base_vel := Vector3.ZERO, burst_dir
 		add_child(fl)
 		_impact_flashes.append({"sp": fl, "mat": fmat, "life": 0.11, "max_life": 0.11, "base_px": base_px})
 
-	# Velocity-aligned molten metal streaks with ground bounce & cooling gradient
 	for _i in count:
-		if _sparks.size() >= 140:
+		if _sparks.size() >= 180:
 			break
 		var mi := MeshInstance3D.new()
 		mi.mesh = _spark_mesh
@@ -533,7 +998,6 @@ func _spawn_sparks(pos: Vector3, count: int, base_vel := Vector3.ZERO, burst_dir
 
 
 func _update_sparks(dt: float) -> void:
-	# 1. Molten streak sparks: gravity, air drag, asphalt bounce, velocity stretch & cooling
 	var i := 0
 	while i < _sparks.size():
 		var s: Dictionary = _sparks[i]
@@ -563,7 +1027,6 @@ func _update_sparks(dt: float) -> void:
 		var th: float = s.thick
 		mi.scale = Vector3(th, th, clampf(spd * 0.048, 0.28, 1.9))
 
-		# White-hot -> gold -> orange -> ember crimson cooling gradient (additive fade)
 		var t := clampf(1.0 - float(s.life) / float(s.max_life), 0.0, 1.0)
 		var col: Color
 		if t < 0.25:
@@ -576,7 +1039,6 @@ func _update_sparks(dt: float) -> void:
 		(s.mat as StandardMaterial3D).albedo_color = Color(col.r * fade * 1.4, col.g * fade * 1.4, col.b * fade * 1.4, fade)
 		i += 1
 
-	# 2. Additive white-hot impact flashes
 	var fi := 0
 	while fi < _impact_flashes.size():
 		var f: Dictionary = _impact_flashes[fi]
@@ -593,65 +1055,142 @@ func _update_sparks(dt: float) -> void:
 		fi += 1
 
 
+func _pick_demo_camera(idx: int) -> void:
+	_demo_cam_idx = idx
+	var sorted := cars.duplicate()
+	sorted.sort_custom(func(a: CarController, b: CarController): return a.total_s > b.total_s)
+	var pick := clampi(_rng.randi_range(1, mini(7, sorted.size() - 1)), 0, sorted.size() - 1)
+	_demo_focus = sorted[pick]
+	var labels := [
+		"CÂMERA: TRANSMISSÃO",
+		"CÂMERA: DISPUTA 3/4",
+		"CÂMERA: HELICÓPTERO",
+		"CÂMERA: CAPÔ AÇÃO",
+	]
+	if _demo_cam_lbl:
+		_demo_cam_lbl.text = labels[_demo_cam_idx]
+	if _demo_focus:
+		var d_ahead := track.sample(_demo_focus.s + 85.0)
+		var side := -1.0 if (_rng.randf() < 0.5) else 1.0
+		_demo_anchor = (d_ahead.pos as Vector3) + (d_ahead.right as Vector3) * (side * (float(d_ahead.width) + 6.5)) + Vector3(0, 9.2, 0)
+
+
+func _update_demo_camera(dt: float) -> void:
+	if _demo_focus == null:
+		return
+	var fc := _demo_focus
+	var fb := fc.global_transform.basis
+	var fp := fc.global_position
+	var fwd := -fb.z
+	var right := fb.x
+	var up := fb.y
+	var desired_pos := fp - fwd * 6.0 + up * 2.5
+	var desired_look := fp + fwd * 10.0 + up * 0.8
+	var target_fov := 56.0
+	match _demo_cam_idx:
+		0: # Trackside Broadcast Pan watching pack scream past
+			desired_pos = _demo_anchor
+			desired_look = fp + up * 0.75
+			var dist := clampf(desired_pos.distance_to(fp), 8.0, 95.0)
+			target_fov = clampf(lerpf(30.0, 56.0, 1.0 - dist / 95.0), 30.0, 56.0)
+		1: # Low rear-3/4 door-to-door battle cam
+			desired_pos = fp - fwd * 5.2 + right * 2.85 + up * 1.65
+			desired_look = fp + fwd * 12.0 + up * 0.85
+			target_fov = 58.0
+		2: # Aerial helicopter sweep circling the lead pack
+			var sweep := sin(_demo_cam_t * 0.85) * 14.0
+			desired_pos = fp - fwd * 18.0 + right * (14.0 + sweep) + Vector3(0, 11.5, 0)
+			desired_look = fp + fwd * 8.0 + up * 0.6
+			target_fov = 52.0
+		3: # Hood/cockpit action cam
+			desired_pos = fp + fwd * 0.68 + up * 1.48
+			desired_look = fp + fwd * 30.0 + up * 1.05
+			target_fov = 68.0
+	if _demo_cam_idx == 3:
+		cam.global_position = desired_pos
+		cam.look_at(desired_look, up)
+	elif _demo_cam_idx == 0:
+		cam.global_position = desired_pos
+		cam.look_at(desired_look, Vector3.UP)
+	else:
+		cam.global_position = cam.global_position.lerp(desired_pos, clampf(dt * 8.5, 0.0, 1.0))
+		cam.look_at(desired_look, Vector3.UP)
+	cam.fov = lerpf(cam.fov, target_fov, clampf(dt * 6.0, 0.0, 1.0))
+	_update_sunrays(dt)
+
+
 func _update_camera(dt: float) -> void:
+	if demo_mode:
+		_update_demo_camera(dt)
+		return
+
+	if player.destroyed:
+		_cam_shake = maxf(0.0, _cam_shake - dt * 1.6)
+		var vib := _cam_shake * 0.35
+		var shake_off := Vector3(_rng.randf_range(-vib, vib), _rng.randf_range(-vib, vib), 0.0)
+		var target_pos := _wreck_pos - _wreck_fwd * 12.8 + Vector3(0, 5.2, 0)
+		cam.global_position = cam.global_position.lerp(target_pos, clampf(dt * 4.2, 0.0, 1.0)) + shake_off
+		cam.look_at(_wreck_pos + Vector3(0, 2.2, 0), Vector3.UP)
+		cam.fov = lerpf(cam.fov, 66.0, clampf(dt * 4.0, 0.0, 1.0))
+		_update_sunrays(dt)
+		return
+
 	var b := player.global_transform.basis
 	var p := player.global_position
 	var fwd := -b.z
 	var up := b.y
 	var right := b.x
 
-	# Hide car body inside Bumper Cam so the view is 100% unobstructed
 	if player.visual:
 		player.visual.visible = (_cam_mode != 3) or (player.in_pit and player.pit_state == 2)
 
 	var d_trk := track.sample(player.s)
 	var chase_fwd := (d_trk.fwd as Vector3).lerp(fwd, 0.58).normalized()
+	_cam_fwd_smooth = _cam_fwd_smooth.lerp(chase_fwd, clampf(dt * 11.0, 0.0, 1.0)).normalized()
+	_cam_up_smooth = _cam_up_smooth.lerp(up, clampf(dt * 9.0, 0.0, 1.0)).normalized()
 
+	var spd_k := clampf(player.speed / 92.0, 0.0, 1.05)
 	var desired_pos := Vector3.ZERO
 	var desired_look := Vector3.ZERO
-	var rigid := false
+	var target_fov := 62.0
+	var look_up := _cam_up_smooth
+
 	if player.in_pit and player.pit_state == 2:
-		# Sleek front-3/4 pit box close-up showing the car lifted on jacks
-		desired_pos = p + fwd * 5.2 - right * 3.6 + up * 2.15
+		desired_pos = p + fwd * 5.0 - right * 3.4 + up * 2.05
 		desired_look = p + up * 0.72
+		look_up = up
+		target_fov = 58.0
 	else:
 		match _cam_mode:
-			0: # DAYTONA CHASE (elevated & close signature Sega arcade framing!)
-				desired_pos = p - chase_fwd * 4.85 + up * 2.72
-				desired_look = p + chase_fwd * 18.0 + up * 0.95
-			1: # FAR CHASE
-				desired_pos = p - chase_fwd * 7.6 + up * 3.55
-				desired_look = p + chase_fwd * 20.0 + up * 1.05
-			2: # HOOD CAM (rigid attach, zero lag!)
+			0: # PERSEGUIÇÃO (zero world-space lag — full Daytona car framed close!)
+				var dist := lerpf(5.35, 5.65, spd_k)
+				desired_pos = p - _cam_fwd_smooth * dist + _cam_up_smooth * 2.38
+				desired_look = p + _cam_fwd_smooth * 16.0 + _cam_up_smooth * 0.92
+				target_fov = lerpf(62.0, 68.0, spd_k * spd_k) + player.draft_level * 2.5 + (2.0 if player.drift_boost_t > 0.0 else 0.0)
+			1: # DISTANTE
+				var dist := lerpf(7.20, 7.60, spd_k)
+				desired_pos = p - _cam_fwd_smooth * dist + _cam_up_smooth * 3.05
+				desired_look = p + _cam_fwd_smooth * 18.0 + _cam_up_smooth * 0.98
+				target_fov = lerpf(64.0, 71.0, spd_k * spd_k) + player.draft_level * 2.5
+			2: # CAPÔ
 				desired_pos = p + fwd * 0.65 + up * 1.48
 				desired_look = p + fwd * 30.0 + up * 1.08
-				rigid = true
-			3: # BUMPER CAM (rigid low nose attach, body hidden!)
+				look_up = up
+				target_fov = lerpf(64.0, 72.0, spd_k * spd_k)
+			3: # PARA-CHOQUE
 				desired_pos = p + fwd * 2.58 + up * 0.68
 				desired_look = p + fwd * 35.0 + up * 0.72
-				rigid = true
+				look_up = up
+				target_fov = lerpf(66.0, 74.0, spd_k * spd_k)
 
-	if rigid:
-		_cam_pos_smooth = desired_pos
-		_cam_look_smooth = desired_look
-	else:
-		_cam_pos_smooth = _cam_pos_smooth.lerp(desired_pos, clampf(dt * 12.5, 0.0, 1.0))
-		_cam_look_smooth = _cam_look_smooth.lerp(desired_look, clampf(dt * 15.0, 0.0, 1.0))
-
-	# Camera shake on bumps, curbs & extreme speed
 	_cam_shake = maxf(0.0, _cam_shake - dt * 2.5)
-	var vib := _cam_shake * 0.28 + (0.045 if player.on_curb else 0.0) + (0.06 if player.on_offroad else 0.0)
+	var vib := _cam_shake * 0.28 + (0.04 if player.on_curb else 0.0) + (0.055 if player.on_offroad else 0.0)
 	var shake_off := Vector3(_rng.randf_range(-vib, vib), _rng.randf_range(-vib, vib), 0.0)
 
-	cam.global_position = _cam_pos_smooth + shake_off
-	cam.look_at(_cam_look_smooth, up)
-
-	# Dynamic FOV warp for intense sense of speed! (66° -> 88° at top speed + slipstream/boost!)
-	var spd_k := clampf(player.speed / 92.0, 0.0, 1.15)
-	var target_fov := lerpf(66.0, 88.0, spd_k * spd_k) + player.draft_level * 5.0 + (4.0 if player.drift_boost_t > 0.0 else 0.0)
+	cam.global_position = desired_pos + shake_off
+	cam.look_at(desired_look, look_up)
 	cam.fov = lerpf(cam.fov, target_fov, clampf(dt * 6.0, 0.0, 1.0))
 
-	# Update volumetric sunrays overlay based on angle between camera & sun
 	_update_sunrays(dt)
 
 
@@ -690,65 +1229,81 @@ func _update_hud() -> void:
 	hud.arcade_timer = arcade_timer
 	hud.tire_health = player.tire_health
 	hud.body_health = player.body_health
+	hud.dmg_front = player.dmg_front
+	hud.dmg_rear = player.dmg_rear
+	hud.dmg_left = player.dmg_left
+	hud.dmg_right = player.dmg_right
+	hud.spin_buildup = player.spin_buildup
+	hud.spinning_out = (player.spin_timer > 0.0)
 	hud.fuel = player.fuel
 	hud.draft_level = player.draft_level
 	hud.is_drifting = player.is_drifting()
 	hud.drift_boost = player.drift_boost_t > 0.0
 	hud.in_pit = player.in_pit
 	hud.pit_progress = clampf(player.pit_timer / 2.2, 0.0, 1.0) if player.pit_state == 2 else (1.0 if player.pit_state == 3 else 0.0)
+
+	var pit_on := bool(rules.get("pit_enabled", true))
+	var dmg_on := bool(rules.get("damage_enabled", true))
+	var fuel_on := bool(rules.get("fuel_enabled", false))
 	var app_d := track.pit_approach_dist(player.s)
-	var in_mouth := track.is_pit_entry_mouth(player.s)
-	var fuel_v := player.fuel if Game.mode == Game.Mode.ENDURANCE else 1.0
-	var min_cond := minf(player.tire_health, minf(player.body_health, fuel_v))
-	if min_cond < 0.24:
-		_pit_urgency = 3
-	elif min_cond < 0.40:
-		_pit_urgency = 2
-	elif min_cond < 0.62:
-		_pit_urgency = 1
+	var in_mouth := pit_on and track.is_pit_entry_mouth(player.s)
+
+	if pit_on and (dmg_on or fuel_on) and not player.destroyed:
+		var fuel_v := player.fuel if fuel_on else 1.0
+		var body_v := player.body_health if dmg_on else 1.0
+		var tire_v := player.tire_health if dmg_on else 1.0
+		var min_cond := minf(tire_v, minf(body_v, fuel_v))
+		if min_cond < 0.24:
+			_pit_urgency = 3
+		elif min_cond < 0.40:
+			_pit_urgency = 2
+		elif min_cond < 0.62:
+			_pit_urgency = 1
+		else:
+			_pit_urgency = 0
+
+		var p_reason := ""
+		if _pit_urgency > 0:
+			if fuel_on and fuel_v <= tire_v and fuel_v <= body_v:
+				p_reason = "COMBUSTÍVEL CRÍTICO!" if _pit_urgency == 3 else "COMBUSTÍVEL BAIXO"
+			elif tire_v <= body_v:
+				p_reason = "PNEUS CRÍTICOS!" if _pit_urgency == 3 else "PNEUS GASTOS"
+			else:
+				p_reason = "CARROCERIA CRÍTICA!" if _pit_urgency == 3 else "DANOS NO CARRO"
+
+		hud.pit_urgency = _pit_urgency
+		hud.pit_reason = p_reason
+		hud.pit_dist_m = maxf(0.0, app_d)
+		hud.pit_in_mouth = in_mouth
+		hud.pit_hint = (not player.in_pit) and (_pit_urgency >= 1) and (in_mouth or (app_d > 0.0 and app_d < 340.0))
+
+		var marker_s := track.wrap_s(track.pit_start + 12.0)
+		var d_pe := track.sample(marker_s)
+		var pit_wp := track.to_world(marker_s, track.pit_side * (float(d_pe.width) + 3.2), 3.2)
+		if (not player.in_pit) and _pit_urgency >= 1 and (in_mouth or (app_d > 0.0 and app_d < 420.0)) and not cam.is_position_behind(pit_wp):
+			hud.pit_marker_visible = true
+			hud.pit_marker_pos = cam.unproject_position(pit_wp)
+		else:
+			hud.pit_marker_visible = false
+
+		var chime_range := 480.0 if _pit_urgency == 2 else 620.0
+		if (not player.in_pit) and _pit_urgency >= 2 and (in_mouth or (app_d > 0.0 and app_d <= chime_range)) and _pit_alert_lap != player.lap:
+			_pit_alert_lap = player.lap
+			Audio.sfx("ui_tick", -1.0, 1.35 if _pit_urgency >= 3 else 1.1)
+			Haptics.ui_tick()
 	else:
 		_pit_urgency = 0
-
-	var p_reason := ""
-	if _pit_urgency > 0:
-		if fuel_v <= player.tire_health and fuel_v <= player.body_health:
-			p_reason = "COMBUSTÍVEL CRÍTICO!" if _pit_urgency == 3 else "COMBUSTÍVEL BAIXO"
-		elif player.tire_health <= player.body_health:
-			p_reason = "PNEUS CRÍTICOS!" if _pit_urgency == 3 else "PNEUS GASTOS"
-		else:
-			p_reason = "CARROCERIA CRÍTICA!" if _pit_urgency == 3 else "DANOS NO CARRO"
-
-	hud.pit_urgency = _pit_urgency
-	hud.pit_reason = p_reason
-	hud.pit_dist_m = maxf(0.0, app_d)
-	hud.pit_in_mouth = in_mouth
-	hud.pit_hint = (not player.in_pit) and (_pit_urgency >= 1) and (in_mouth or (app_d > 0.0 and app_d < 340.0))
-
-	# Exact 3D projection of the pit entry mouth marker
-	var marker_s := track.wrap_s(track.pit_start + 12.0)
-	var d_pe := track.sample(marker_s)
-	var pit_wp := track.to_world(marker_s, track.pit_side * (float(d_pe.width) + 3.2), 3.2)
-	if (not player.in_pit) and _pit_urgency >= 1 and (in_mouth or (app_d > 0.0 and app_d < 420.0)) and not cam.is_position_behind(pit_wp):
-		hud.pit_marker_visible = true
-		hud.pit_marker_pos = cam.unproject_position(pit_wp)
-	else:
+		hud.pit_urgency = 0
+		hud.pit_hint = false
 		hud.pit_marker_visible = false
-
-	# Once-per-lap audible alert & haptic tap when approaching box in Warning/Critical state
-	var chime_range := 480.0 if _pit_urgency == 2 else 620.0
-	if (not player.in_pit) and _pit_urgency >= 2 and (in_mouth or (app_d > 0.0 and app_d <= chime_range)) and _pit_alert_lap != player.lap:
-		_pit_alert_lap = player.lap
-		Audio.sfx("ui_tick", -1.0, 1.35 if _pit_urgency >= 3 else 1.1)
-		Haptics.ui_tick()
 
 	var alive_count := 0
 	for c in cars:
 		if not c.eliminated:
 			alive_count += 1
-	hud.total_cars = alive_count
-	hud.elim_warning = (Game.mode == Game.Mode.ELIMINATION and _last_rank >= alive_count)
+	hud.total_cars = maxi(1, alive_count)
+	hud.elim_warning = (bool(rules.elimination) and _last_rank >= alive_count)
 
-	# Minimap car dots
 	var dots := []
 	var n_pts := _minimap_pts.size()
 	if n_pts > 0:

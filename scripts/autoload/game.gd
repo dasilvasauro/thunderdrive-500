@@ -6,16 +6,27 @@ signal settings_changed
 const SETTINGS_PATH := "user://settings.cfg"
 const RECORDS_PATH := "user://records.cfg"
 
-enum Mode { ARCADE, ENDURANCE, ELIMINATION }
-const MODE_NAMES := ["ARCADE", "ENDURANCE 100", "ELIMINATION"]
-const DIFF_NAMES := ["EASY", "NORMAL", "HARD", "INSANE"]
-const SCANLINE_NAMES := ["OFF", "LIGHT", "HEAVY"]
-const VIB_NAMES := ["OFF", "LOW", "HIGH"]
-const STEER_NAMES := ["TILT", "TOUCH"]
+enum Mode { ARCADE, ENDURANCE, ELIMINATION, CUSTOM }
+const MODE_NAMES := ["ARCADE", "ENDURANCE 100", "ELIMINAÇÃO", "PERSONALIZADO"]
+const DIFF_NAMES := ["FÁCIL", "NORMAL", "DIFÍCIL", "INSANO"]
+const SCANLINE_NAMES := ["DESL.", "LEVE", "FORTE"]
+const VIB_NAMES := ["DESL.", "BAIXA", "ALTA"]
+const STEER_NAMES := ["SENSOR", "TOQUE"]
 const SCALE_NAMES := ["50%", "75%", "100%"]
 const SCALE_VALUES := [0.5, 0.75, 1.0]
-const TILT_SENS_NAMES := ["LOW", "NORMAL", "HIGH"]
+const TILT_SENS_NAMES := ["BAIXA", "NORMAL", "ALTA"]
 const TILT_SENS_VALUES := [0.75, 1.0, 1.35]
+const DESTRUCT_NAMES := ["PADRÃO END.", "SEMPRE LIG.", "DESLIGADA"]
+const CUSTOM_STYLE_NAMES := ["LIVRE", "ARCADE (TEMPO)", "ENDURANCE", "ELIMINAÇÃO"]
+const CUSTOM_LAP_OPTS := [3, 5, 8, 12, 20, 50, 100]
+const CUSTOM_OPP_OPTS := [5, 10, 15, 19, 25, 31]
+
+const DEFAULT_RANKINGS := [
+	[["NOV", 193.40], ["HAY", 196.85], ["RIC", 200.50], ["BRN", 204.90], ["KRU", 209.60]],
+	[["HAY", 121.20], ["NOV", 124.45], ["RIC", 127.80], ["JOE", 131.65], ["BRN", 136.10]],
+	[["NOV", 107.40], ["HAY", 110.25], ["RIC", 113.50], ["KRU", 117.20], ["JOE", 121.40]],
+	[["RIC", 184.50], ["NOV", 187.90], ["HAY", 191.60], ["BRN", 195.80], ["KRU", 200.40]],
+]
 
 var settings := {
 	"scanlines": 1,
@@ -32,6 +43,17 @@ var settings := {
 	"camera": 0,
 	"speed_fx": true,
 	"sunrays": true,
+	"destruction_mode": 0, # 0=padrão ON no Endurance, 1=sempre ligada, 2=desligada
+}
+
+var custom_cfg := {
+	"style": 0,      # 0=Livre, 1=Arcade Timer, 2=Endurance, 3=Eliminação
+	"laps_idx": 2,   # -> 8 voltas
+	"opp_idx": 3,    # -> 19 oponentes (20 carros)
+	"damage": true,
+	"destruction": false,
+	"pit": true,
+	"fuel": false,
 }
 
 # Daytona arcade credits counter (starts at 0 on boot; tap coin zone to insert!)
@@ -58,6 +80,7 @@ var _tex_cache := {}
 var touch_throttle := 0.0
 var touch_brake := 0.0
 var touch_steer := 0.0
+var _touch_steer_smooth := 0.0
 var tilt_center := 0.0
 var _tilt_value := 0.0
 var _kb_steer := 0.0
@@ -136,6 +159,10 @@ func _process(delta: float) -> void:
 		_tilt_value = lerpf(_tilt_value, ang, clampf(delta * 18.0, 0.0, 1.0))
 	var kb := Input.get_axis("steer_left", "steer_right")
 	_kb_steer = move_toward(_kb_steer, kb, delta * (6.0 if absf(kb) > absf(_kb_steer) else 9.0))
+	var t_rate := 2.6 if absf(touch_steer) > absf(_touch_steer_smooth) else 6.8
+	if touch_steer != 0.0 and signf(touch_steer) != signf(_touch_steer_smooth):
+		t_rate = 7.5
+	_touch_steer_smooth = move_toward(_touch_steer_smooth, touch_steer, delta * t_rate)
 
 
 func has_tilt() -> bool:
@@ -161,8 +188,9 @@ func get_tilt_raw() -> float:
 
 func get_steer() -> float:
 	var s := _kb_steer
-	if absf(touch_steer) > absf(s):
-		s = touch_steer
+	var ts := signf(_touch_steer_smooth) * pow(absf(_touch_steer_smooth), 1.25)
+	if absf(ts) > absf(s):
+		s = ts
 	if settings.steering == 0 and has_tilt():
 		var t := (_tilt_value - tilt_center) / deg_to_rad(24.0) * float(settings.tilt_sens)
 		if settings.tilt_invert:
@@ -182,6 +210,63 @@ func get_throttle() -> float:
 
 func get_brake() -> float:
 	return maxf(Input.get_action_strength("brake"), touch_brake)
+
+
+func get_active_rules(track_def: Dictionary) -> Dictionary:
+	var d_mode := int(settings.get("destruction_mode", 0))
+	match mode:
+		Mode.ARCADE:
+			return {
+				"style": 1,
+				"laps": int(track_def.arcade_laps),
+				"grid_size": 20,
+				"damage_enabled": true,
+				"destruction_enabled": (d_mode == 1),
+				"pit_enabled": true,
+				"fuel_enabled": false,
+				"timer_enabled": true,
+				"elimination": false,
+			}
+		Mode.ENDURANCE:
+			return {
+				"style": 2,
+				"laps": 100,
+				"grid_size": 32,
+				"damage_enabled": true,
+				"destruction_enabled": (d_mode != 2),
+				"pit_enabled": true,
+				"fuel_enabled": true,
+				"timer_enabled": false,
+				"elimination": false,
+			}
+		Mode.ELIMINATION:
+			return {
+				"style": 3,
+				"laps": 15,
+				"grid_size": 16,
+				"damage_enabled": true,
+				"destruction_enabled": (d_mode == 1),
+				"pit_enabled": true,
+				"fuel_enabled": false,
+				"timer_enabled": false,
+				"elimination": true,
+			}
+		_:
+			var st := clampi(int(custom_cfg.style), 0, CUSTOM_STYLE_NAMES.size() - 1)
+			var l_idx := clampi(int(custom_cfg.laps_idx), 0, CUSTOM_LAP_OPTS.size() - 1)
+			var o_idx := clampi(int(custom_cfg.opp_idx), 0, CUSTOM_OPP_OPTS.size() - 1)
+			var dmg_on := bool(custom_cfg.damage)
+			return {
+				"style": st,
+				"laps": int(CUSTOM_LAP_OPTS[l_idx]),
+				"grid_size": int(CUSTOM_OPP_OPTS[o_idx]) + 1,
+				"damage_enabled": dmg_on,
+				"destruction_enabled": dmg_on and bool(custom_cfg.destruction),
+				"pit_enabled": bool(custom_cfg.pit),
+				"fuel_enabled": bool(custom_cfg.fuel),
+				"timer_enabled": (st == 1),
+				"elimination": (st == 3),
+			}
 
 
 # ---------------------------------------------------------------- settings
@@ -244,19 +329,32 @@ func submit_lap(track: int, t: float) -> bool:
 
 func ranking_table(track: int, mode_id: int) -> Array:
 	var key := "table_%d_%d" % [track, mode_id]
+	var base: Array = DEFAULT_RANKINGS[clampi(track, 0, DEFAULT_RANKINGS.size() - 1)]
+	var scale := 1.0
+	if mode_id == Mode.ENDURANCE:
+		scale = 12.0
+	elif mode_id == Mode.ELIMINATION:
+		scale = 2.2
+	var out := []
 	if records.has(key):
-		return records[key]
-	var defaults := []
-	var names := ["AAA", "SEG", "DAY", "RUN", "VRM"]
-	for i in 5:
-		defaults.append([names[i], 0.0])
-	return defaults
+		var saved: Array = records[key]
+		for i in 5:
+			if i < saved.size() and float(saved[i][1]) > 0.0:
+				out.append([str(saved[i][0]), float(saved[i][1])])
+			else:
+				out.append([str(base[i][0]), float(base[i][1]) * scale])
+	else:
+		for i in 5:
+			out.append([str(base[i][0]), float(base[i][1]) * scale])
+	return out
 
 
 func qualifies(track: int, mode_id: int, race_time: float) -> bool:
+	if mode_id == Mode.CUSTOM:
+		return false
 	var tbl := ranking_table(track, mode_id)
 	for e in tbl:
-		if float(e[1]) <= 0.0 or race_time < float(e[1]):
+		if race_time < float(e[1]):
 			return true
 	return false
 

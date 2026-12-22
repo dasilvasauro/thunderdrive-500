@@ -28,7 +28,17 @@ var arcade_timer := 45.0
 var show_arcade_timer := true
 var tire_health := 1.0
 var body_health := 1.0
+var dmg_front := 1.0
+var dmg_rear := 1.0
+var dmg_left := 1.0
+var dmg_right := 1.0
+var spin_buildup := 0.0
+var spinning_out := false
 var fuel := 1.0
+var show_fuel := false
+var show_damage := true
+var is_elimination := false
+var mode_title := "ENDURANCE 100"
 var draft_level := 0.0
 var is_drifting := false
 var drift_boost := false
@@ -148,36 +158,35 @@ func _draw() -> void:
 			var col := Color(1.0, 0.96, 0.85, intensity * 0.32) if draft_level < 0.25 else Color(0.35, 0.92, 1.0, intensity * 0.45)
 			draw_line(p0, p1, col, 1.5)
 
-	# 2. Top-Left: LAP & TIME (classic Daytona white boxed lap counter!)
-	_draw_outlined(font, Vector2(12, 18), "LAP", 11, Color("ffd428"), 3)
+	# 2. Top-Left: VOLTA & TEMPO (classic Daytona white boxed lap counter!)
+	_draw_outlined(font, Vector2(12, 18), "VOLTA", 11, Color("ffd428"), 3)
 	draw_rect(Rect2(12, 22, 54, 24), Color(0.95, 0.96, 0.98, 0.92))
 	draw_rect(Rect2(12, 22, 54, 24), Color(0.06, 0.06, 0.1), false, 2.0)
 	_draw_outlined(font, Vector2(18, 41), "%d/%d" % [lap, total_laps], 18, Color("101420"), 0)
 	_draw_outlined(font, Vector2(12, 59), Game.format_time(race_time), 12, Color.WHITE, 3)
 	if best_lap_t > 0.0:
-		_draw_outlined(font, Vector2(12, 72), "BEST " + Game.format_time(best_lap_t), 9, Color("48ff7c"), 2)
+		_draw_outlined(font, Vector2(12, 72), "MELHOR " + Game.format_time(best_lap_t), 9, Color("48ff7c"), 2)
 
 	# 3. Top-Center: Giant Daytona Timer + Curved Arc Tachometer (0..10 RPM!)
 	var cx := sz.x * 0.5
 	if show_arcade_timer:
 		var t_col := Color("ff3020") if (arcade_timer < 10.0 and fmod(_pulse_t, 0.35) < 0.18) else Color("ffd824")
 		_draw_centered(font, Vector2(cx, 32), "%02d" % maxi(0, int(ceil(arcade_timer))), 32, t_col, 5)
-	elif Game.mode == Game.Mode.ELIMINATION:
+	elif is_elimination:
 		var warn := elim_warning and fmod(_pulse_t, 0.3) < 0.15
-		_draw_centered(font, Vector2(cx, 20), "ELIMINATION", 12, Color("ff3020") if warn else Color("ffd824"), 3)
-		_draw_centered(font, Vector2(cx, 36), "DANGER!" if warn else "SURVIVE", 15, Color("ff2828") if warn else Color("48ff7c"), 4)
+		_draw_centered(font, Vector2(cx, 20), "ELIMINAÇÃO", 12, Color("ff3020") if warn else Color("ffd824"), 3)
+		_draw_centered(font, Vector2(cx, 36), "PERIGO!" if warn else "SOBREVIVA", 15, Color("ff2828") if warn else Color("48ff7c"), 4)
 	else:
-		_draw_centered(font, Vector2(cx, 19), "ENDURANCE 100", 12, Color("68e8ff"), 3)
-		_draw_centered(font, Vector2(cx, 34), "FUEL %d%%" % int(fuel * 100.0), 13, Color("ff4830") if fuel < 0.2 else Color.WHITE, 3)
+		_draw_centered(font, Vector2(cx, 19), mode_title, 12, Color("68e8ff"), 3)
+		if show_fuel:
+			_draw_centered(font, Vector2(cx, 34), "COMB %d%%" % int(fuel * 100.0), 13, Color("ff4830") if fuel < 0.22 else Color.WHITE, 3)
 
-	# Curved Arc Tachometer (shifted cleanly below timer / FUEL readout!)
+	# Curved Arc Tachometer (shifted cleanly below timer / COMB readout!)
 	var arc_c := Vector2(cx, 146.0)
 	var arc_r := 84.0
 	var a_start := deg_to_rad(-152.0)
 	var a_end := deg_to_rad(-28.0)
-	# Dark backing arc
 	draw_arc(arc_c, arc_r, a_start, a_end, 28, Color(0.05, 0.06, 0.10, 0.72), 8.0)
-	# Colored RPM powerband segments
 	var segs := 20
 	var rpm_clamped := clampf(rpm, 0.0, 1.0)
 	for i in segs:
@@ -191,12 +200,10 @@ func _draw() -> void:
 		elif t0 >= 0.56:
 			col = Color("ffd418")
 		draw_arc(arc_c, arc_r, sa, ea, 2, col, 4.5)
-	# Digit ticks 0, 5, 6, 7, 8, 9, 10
 	for n in [0, 5, 6, 7, 8, 9, 10]:
 		var ang := lerpf(a_start, a_end, float(n) / 10.0)
 		var tp := arc_c + Vector2(cos(ang), sin(ang)) * (arc_r + 12.0)
 		_draw_centered(font, tp + Vector2(0, 4), str(n), 8, Color("ffd838") if n >= 7 else Color.WHITE, 2)
-	# Sweeping yellow tachometer needle!
 	var na := lerpf(a_start, a_end, rpm_clamped)
 	var tip := arc_c + Vector2(cos(na), sin(na)) * (arc_r + 2.0)
 	var tail := arc_c + Vector2(cos(na), sin(na)) * (arc_r - 22.0)
@@ -206,33 +213,38 @@ func _draw() -> void:
 	# Speed & Gear nested inside the lower span of the arc
 	var spd_str := Game.speed_text(speed_mps) + " " + Game.speed_unit()
 	_draw_centered(font, Vector2(cx - 18.0, 99.0), spd_str, 14, Color.WHITE, 4)
-	# Gear badge (physical metallic square)
 	var gx := cx + 41.0
 	draw_rect(Rect2(gx - 11, 84, 22, 20), Color(0.08, 0.1, 0.16, 0.92))
 	draw_rect(Rect2(gx - 11, 84, 22, 20), Color("ffd428"), false, 2.0)
 	_draw_centered(font, Vector2(gx, 99.5), str(gear), 14, Color("ffe228"), 3)
 
-	if drift_boost:
-		_draw_centered(font, Vector2(cx, 114.0), ">> DRIFT BOOST! <<", 11, Color("ffd824"), 3)
+	if spinning_out:
+		var sp_col := Color("ff2820") if fmod(_pulse_t, 0.2) < 0.1 else Color("ffe848")
+		_draw_centered(font, Vector2(cx, 114.0), ">> RODANDO! <<", 11, sp_col, 3)
+	elif spin_buildup > 0.52:
+		var sw_col := Color("ff7818") if fmod(_pulse_t, 0.24) < 0.12 else Color("ffe848")
+		_draw_centered(font, Vector2(cx, 114.0), ">> CONTRA-ESTERCE! <<", 10, sw_col, 3)
+	elif drift_boost:
+		_draw_centered(font, Vector2(cx, 114.0), ">> TURBO DRIFT! <<", 11, Color("ffd824"), 3)
 	elif is_drifting:
 		_draw_centered(font, Vector2(cx, 114.0), ">> DRIFT! <<", 11, Color("ff8828"), 3)
 	elif draft_level > 0.25:
-		_draw_centered(font, Vector2(cx, 114.0), ">> SLIPSTREAM! <<", 10, Color("48f0ff"), 3)
+		_draw_centered(font, Vector2(cx, 114.0), ">> VÁCUO! <<", 10, Color("48f0ff"), 3)
 
-	# 4. Top-Right: Giant Daytona neon-green POSITION counter!
+	# 4. Top-Right: Giant Daytona neon-green POSIÇÃO counter!
 	var px := sz.x - 118.0
-	_draw_centered(font, Vector2(px + 54, 15), "POSITION", 10, Color("ffd828"), 3)
+	_draw_centered(font, Vector2(px + 54, 15), "POSIÇÃO", 10, Color("ffd828"), 3)
 	var pos_col := Color("3cff42") if position_rank <= 5 else (Color("ffe028") if position_rank <= 12 else Color("ff4c24"))
 	_draw_outlined(font, Vector2(px + 4, 48), "%02d" % position_rank, 32, pos_col, 5)
 	_draw_outlined(font, Vector2(px + 60, 46), "/%d" % total_cars, 18, Color("3cff42") if position_rank <= 5 else Color.WHITE, 4)
 
-	# Condition bars (TIRES & BODY)
-	_draw_cond_bar(font, Vector2(px + 10, 56), "TIRE", tire_health)
-	_draw_cond_bar(font, Vector2(px + 10, 68), "BODY", body_health)
+	if show_fuel:
+		_draw_cond_bar(font, Vector2(px + 10, 58), "COMB", fuel)
 
-	# 5. Minimap (right side, below condition)
+	# 5. Minimap (right side, below position/fuel)
 	if minimap_pts.size() > 2:
-		var mm_rect := Rect2(sz.x - 86.0, 86.0, 74.0, 74.0)
+		var mm_y := 86.0 if show_fuel else 74.0
+		var mm_rect := Rect2(sz.x - 86.0, mm_y, 74.0, 74.0)
 		draw_rect(mm_rect, Color(0.0, 0.0, 0.0, 0.42))
 		draw_rect(mm_rect, Color(0.75, 0.85, 0.98, 0.72), false, 1.5)
 		var poly := PackedVector2Array()
@@ -251,6 +263,10 @@ func _draw() -> void:
 			else:
 				draw_circle(p, 1.8, Color("48d4ff"))
 
+	# 5b. Classic Daytona USA Bracketed Top-Down Car Damage Miniature (left side below CAM/II)
+	if show_damage:
+		_draw_car_condition_widget(font, Rect2(12.0, 100.0, 66.0, 86.0))
+
 	# 6. Pit Stop Progress Bar & Multi-Tier Urgency Alerts!
 	if in_pit:
 		var bw := 220.0
@@ -258,7 +274,7 @@ func _draw() -> void:
 		var by := sz.y * 0.78
 		draw_rect(Rect2(bx - 6, by - 22, bw + 12, 42), Color(0.05, 0.06, 0.12, 0.9))
 		draw_rect(Rect2(bx - 6, by - 22, bw + 12, 42), Color("ffd824"), false, 2.5)
-		_draw_centered(font, Vector2(cx, by - 5), "PIT SERVICE!", 13, Color("ffe228"), 3)
+		_draw_centered(font, Vector2(cx, by - 5), "SERVIÇO DE BOX!", 13, Color("ffe228"), 3)
 		draw_rect(Rect2(bx, by + 2, bw, 10), Color(0.18, 0.2, 0.26))
 		draw_rect(Rect2(bx, by + 2, bw * clampf(pit_progress, 0.0, 1.0), 10), Color("28ff58"))
 	elif pit_urgency >= 1:
@@ -267,14 +283,12 @@ func _draw() -> void:
 		var urg_col := Color("ffd818") if pit_urgency == 1 else (Color("ff6a08") if pit_urgency == 2 else (Color("ff2020") if blink_on else Color("ffe868")))
 		var bg_col := Color(0.08, 0.07, 0.03, 0.88) if pit_urgency == 1 else (Color(0.14, 0.05, 0.02, 0.90) if pit_urgency == 2 else Color(0.22, 0.02, 0.02, 0.94))
 
-		# Persistent critical chip beneath TIRE/BODY condition bars even when far from the pit
 		if pit_urgency == 3 and blink_on:
-			var cr := Rect2(px + 6, 75, 104, 11)
+			var cr := Rect2(px + 6, 72 if show_fuel else 58, 104, 12)
 			draw_rect(cr, Color(0.32, 0.02, 0.02, 0.92))
 			draw_rect(cr, Color("ff2820"), false, 1.5)
-			_draw_centered(font, Vector2(px + 58, 84), "BOX CRÍTICO!", 8, Color("ffe848"), 2)
+			_draw_centered(font, Vector2(px + 58, cr.position.y + 9), "BOX CRÍTICO!", 8, Color("ffe848"), 2)
 
-		# 3D-Projected Floating Pit Entry Marker directly over the pit mouth
 		if pit_marker_visible:
 			var mp := Vector2(clampf(pit_marker_pos.x, 78.0, sz.x - 78.0), clampf(pit_marker_pos.y, 44.0, sz.y - 96.0))
 			var bob := sin(_pulse_t * freq * TAU) * 4.0
@@ -283,7 +297,6 @@ func _draw() -> void:
 			draw_rect(box_r, urg_col, false, 2.5)
 			var m_txt := "ENTRE!" if pit_in_mouth else "BOX %dm" % int(round(pit_dist_m))
 			_draw_centered(font, Vector2(mp.x, mp.y - 17 + bob), m_txt, 11, urg_col, 3)
-			# Bold downward chevron triangle pointing straight at the exact pit lane entry!
 			var tri := PackedVector2Array([
 				Vector2(mp.x - 9, mp.y - 9 + bob),
 				Vector2(mp.x + 9, mp.y - 9 + bob),
@@ -297,9 +310,8 @@ func _draw() -> void:
 			])
 			draw_colored_polygon(tri_in, urg_col)
 
-		# Top-Center Urgent Arcade Pit Banner when approaching the pit window
 		var alert_range := 340.0 if pit_urgency == 1 else (480.0 if pit_urgency == 2 else 620.0)
-		if pit_in_mouth or pit_dist_m <= alert_range:
+		if _banner_timer <= 0.0 and (pit_in_mouth or pit_dist_m <= alert_range):
 			var bw2 := 248.0
 			var bx2 := cx - bw2 * 0.5
 			var by2 := 118.0
@@ -313,17 +325,18 @@ func _draw() -> void:
 			var d_str := "ENTRE AGORA!" if pit_in_mouth else "%dm" % int(round(pit_dist_m))
 			_draw_centered(font, Vector2(cx + 10, by2 + 30), "%s  •  %s" % [pit_reason, d_str], 9, Color.WHITE, 2)
 
-	# 7. Rival Taunt Popup (below CAM/II buttons)
+	# 7. Rival Taunt Popup (placed cleanly beside CONDIÇÃO car miniature!)
 	if _rival_timer > 0.0:
-		var rx := 12.0
-		var ry := 102.0
+		var rx := 84.0 if show_damage else 12.0
+		var ry := 100.0
 		draw_rect(Rect2(rx, ry, 214, 48), Color(0.06, 0.04, 0.14, 0.92))
 		draw_rect(Rect2(rx, ry, 214, 48), Color("ff3020"), false, 2.5)
 		if _portraits_tex:
 			var src := Rect2(float(_rival_portrait % 6) * 128.0, 0.0, 128.0, 128.0)
 			draw_texture_rect_region(_portraits_tex, Rect2(rx + 4, ry + 4, 40, 40), src)
 		_draw_outlined(font, Vector2(rx + 50, ry + 18), _rival_name, 12, Color("ffe228"), 3)
-		_draw_outlined(pfont, Vector2(rx + 50, ry + 34), _rival_taunt, 6, Color.WHITE, 1)
+		var tfont: Font = Game.condensed_font if Game.condensed_font else pfont
+		_draw_outlined(tfont, Vector2(rx + 50, ry + 36), _rival_taunt, 10, Color.WHITE, 2)
 
 	# 8. Center Arcade Banner
 	if _banner_timer > 0.0:
@@ -334,12 +347,112 @@ func _draw() -> void:
 				_draw_centered(font, Vector2(cx, sz.y * 0.42 + 24), _banner_sub, 13, Color.WHITE, 3)
 
 
+func _dmg_col(v: float) -> Color:
+	if v > 0.68:
+		return Color("28f858")
+	if v > 0.38:
+		return Color("ffe020")
+	if v > 0.18:
+		return Color("ff7418")
+	return Color("ff2020") if fmod(_pulse_t * 7.5, 1.0) < 0.55 else Color("ff9090")
+
+
+func _draw_car_condition_widget(font: Font, r: Rect2) -> void:
+	draw_rect(r, Color(0.04, 0.06, 0.12, 0.72))
+
+	# Crisp Daytona-style corner L-brackets
+	var bc := Color("b8f0ff")
+	var bl := 9.0
+	var bw := 2.0
+	var x0 := r.position.x
+	var y0 := r.position.y
+	var x1 := r.end.x
+	var y1 := r.end.y
+	draw_line(Vector2(x0, y0), Vector2(x0 + bl, y0), bc, bw)
+	draw_line(Vector2(x0, y0), Vector2(x0, y0 + bl), bc, bw)
+	draw_line(Vector2(x1, y0), Vector2(x1 - bl, y0), bc, bw)
+	draw_line(Vector2(x1, y0), Vector2(x1, y0 + bl), bc, bw)
+	draw_line(Vector2(x0, y1), Vector2(x0 + bl, y1), bc, bw)
+	draw_line(Vector2(x0, y1), Vector2(x0, y1 - bl), bc, bw)
+	draw_line(Vector2(x1, y1), Vector2(x1 - bl, y1), bc, bw)
+	draw_line(Vector2(x1, y1), Vector2(x1, y1 - bl), bc, bw)
+
+	_draw_centered(font, Vector2(r.get_center().x, y0 + 13.0), "CONDIÇÃO", 8, Color("d8f4ff"), 2)
+
+	# Top-down NASCAR stock car vector silhouette (front UP)
+	var cc := Vector2(r.get_center().x, y0 + 50.0)
+	var out_c := Color(0.04, 0.04, 0.08, 0.95)
+	var tire_c := _dmg_col(tire_health)
+
+	# 4 corner tires
+	for tp in [
+		Rect2(cc.x - 16.5, cc.y - 19.0, 4.5, 11.0),
+		Rect2(cc.x + 12.0, cc.y - 19.0, 4.5, 11.0),
+		Rect2(cc.x - 16.5, cc.y + 8.0, 4.5, 11.0),
+		Rect2(cc.x + 12.0, cc.y + 8.0, 4.5, 11.0),
+	]:
+		draw_rect(tp, tire_c)
+		draw_rect(tp, out_c, false, 1.0)
+
+	# Front hood / nose polygon
+	var p_front := PackedVector2Array([
+		Vector2(cc.x - 9.5, cc.y - 25.0),
+		Vector2(cc.x + 9.5, cc.y - 25.0),
+		Vector2(cc.x + 12.5, cc.y - 17.5),
+		Vector2(cc.x + 11.5, cc.y - 8.5),
+		Vector2(cc.x - 11.5, cc.y - 8.5),
+		Vector2(cc.x - 12.5, cc.y - 17.5),
+	])
+	draw_colored_polygon(p_front, _dmg_col(dmg_front))
+	draw_polyline(p_front + PackedVector2Array([p_front[0]]), out_c, 1.2)
+
+	# Rear trunk / spoiler polygon
+	var p_rear := PackedVector2Array([
+		Vector2(cc.x - 11.5, cc.y + 9.0),
+		Vector2(cc.x + 11.5, cc.y + 9.0),
+		Vector2(cc.x + 12.5, cc.y + 19.5),
+		Vector2(cc.x + 9.5, cc.y + 25.5),
+		Vector2(cc.x - 9.5, cc.y + 25.5),
+		Vector2(cc.x - 12.5, cc.y + 19.5),
+	])
+	draw_colored_polygon(p_rear, _dmg_col(dmg_rear))
+	draw_polyline(p_rear + PackedVector2Array([p_rear[0]]), out_c, 1.2)
+
+	# Left fender / door zone
+	var p_left := PackedVector2Array([
+		Vector2(cc.x - 12.5, cc.y - 14.0),
+		Vector2(cc.x - 6.0, cc.y - 8.5),
+		Vector2(cc.x - 6.0, cc.y + 9.0),
+		Vector2(cc.x - 12.5, cc.y + 14.5),
+	])
+	draw_colored_polygon(p_left, _dmg_col(dmg_left))
+	draw_polyline(p_left + PackedVector2Array([p_left[0]]), out_c, 1.2)
+
+	# Right fender / door zone
+	var p_right := PackedVector2Array([
+		Vector2(cc.x + 12.5, cc.y - 14.0),
+		Vector2(cc.x + 6.0, cc.y - 8.5),
+		Vector2(cc.x + 6.0, cc.y + 9.0),
+		Vector2(cc.x + 12.5, cc.y + 14.5),
+	])
+	draw_colored_polygon(p_right, _dmg_col(dmg_right))
+	draw_polyline(p_right + PackedVector2Array([p_right[0]]), out_c, 1.2)
+
+	# Center roof + tinted glass
+	var p_roof := Rect2(cc.x - 6.0, cc.y - 4.5, 12.0, 9.5)
+	draw_rect(p_roof, _dmg_col(body_health))
+	draw_rect(p_roof, out_c, false, 1.2)
+	draw_rect(Rect2(cc.x - 7.0, cc.y - 8.5, 14.0, 4.0), Color("16263c"))
+	draw_rect(Rect2(cc.x - 7.0, cc.y + 5.0, 14.0, 4.0), Color("16263c"))
+	draw_line(Vector2(cc.x - 11.0, cc.y + 23.0), Vector2(cc.x + 11.0, cc.y + 23.0), Color.WHITE, 1.4)
+
+
 func _draw_cond_bar(font: Font, pos: Vector2, label: String, val: float) -> void:
 	_draw_outlined(font, pos + Vector2(0, 8), label, 8, Color("e6eeff"), 2)
-	var bx := pos.x + 30.0
-	draw_rect(Rect2(bx, pos.y + 1, 60, 7), Color(0.08, 0.1, 0.16, 0.85))
-	var col := Color("30f858") if val > 0.55 else (Color("ffd418") if val > 0.28 else Color("ff3020"))
-	draw_rect(Rect2(bx + 1, pos.y + 2, 58.0 * clampf(val, 0.0, 1.0), 5), col)
+	var bx := pos.x + 32.0
+	draw_rect(Rect2(bx, pos.y + 1, 58, 7), Color(0.08, 0.1, 0.16, 0.85))
+	var col := _dmg_col(val)
+	draw_rect(Rect2(bx + 1, pos.y + 2, 56.0 * clampf(val, 0.0, 1.0), 5), col)
 
 
 func _draw_outlined(font: Font, pos: Vector2, text: String, fsize: int, col: Color, outline := 3) -> void:
@@ -526,13 +639,13 @@ func _build_pause_panel() -> void:
 	box.add_theme_constant_override("separation", 8)
 	_pause_panel.add_child(box)
 
-	var title := ArcadeStyle.make_label("PAUSED", 20, Color.WHITE, Color("ffd824"), 4, true)
+	var title := ArcadeStyle.make_label("PAUSADO", 20, Color.WHITE, Color("ffd824"), 4, true)
 	box.add_child(title)
 
-	for pair in [["RESUME", func(): resume_pressed.emit()],
-			["CALIBRATE TILT", func(): Game.calibrate_tilt(); show_banner("TILT CENTERED", "", Color.CYAN, 1.0)],
-			["RESTART RACE", func(): restart_pressed.emit()],
-			["QUIT TO MENU", func(): quit_pressed.emit()]]:
+	for pair in [["CONTINUAR", func(): resume_pressed.emit()],
+			["CALIBRAR SENSOR", func(): Game.calibrate_tilt(); show_banner("SENSOR CALIBRADO", "", Color.CYAN, 1.0)],
+			["REINICIAR CORRIDA", func(): restart_pressed.emit()],
+			["SAIR AO MENU", func(): quit_pressed.emit()]]:
 		var b := ArcadeStyle.make_button(pair[0], Vector2(224, 30), Color("2c64e8"), Color("123298"), Color("08164c"), 11, true)
 		b.pressed.connect(pair[1])
 		box.add_child(b)
