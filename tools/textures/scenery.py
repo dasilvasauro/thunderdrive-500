@@ -1041,6 +1041,61 @@ def _gen_startgantry():
     return im.convert("RGB")
 
 
+def _gen_pit_sign():
+    """512x128 RGB high-visibility overhead PIT IN banner with hazard chevrons."""
+    W, H = 512, 128
+    yy, xx = np.mgrid[0:H, 0:W]
+    # Dark asphalt-navy background with diagonal yellow/black hazard border
+    bg = np.full((H, W, 3), hexc("#141820"), dtype=np.float64)
+    stripe = (((xx + yy) // 18) % 2 == 0)
+    haz = np.where(stripe[..., None], hexc("#ffd418"), hexc("#181a22"))
+    border = (yy < 18) | (yy >= H - 18) | (xx < 22) | (xx >= W - 22)
+    bg = np.where(border[..., None], haz, bg)
+    bg[18:22, 22:W - 22] = hexc("#ff2818")
+    bg[H - 22:H - 18, 22:W - 22] = hexc("#ff2818")
+
+    im = Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    d = ImageDraw.Draw(im)
+    # Bold left-pointing neon amber chevrons on both sides
+    for ox in (44, 72, 412, 440):
+        d.polygon([(ox + 22, 34), (ox + 6, 64), (ox + 22, 94), (ox + 8, 94), (ox - 8, 64), (ox + 8, 34)],
+                  fill=(255, 224, 32, 255), outline=(14, 16, 22, 255), width=2)
+
+    # Big glowing "PIT IN" arcade wordmark
+    f = font("black_italic", 68)
+    m_img = text_mask("PIT IN", f, pad=10, stroke=0)
+    m = np.asarray(m_img, dtype=np.float64) / 255.0
+    mh, mw = m.shape
+    out_b = dilate_mask(m > 0.3, 5)
+    out_r = dilate_mask(m > 0.3, 2)
+    ty = np.linspace(0, 1, mh)[:, None]
+    grad = gradient_stops(np.broadcast_to(ty, (mh, mw)), [
+        (0.0, hexc("#ffffff")), (0.45, hexc("#ffe450")), (1.0, hexc("#ff3814"))
+    ])
+    rgba = np.zeros((mh, mw, 4), dtype=np.float64)
+    rgba[out_b > 0.3, :3] = hexc("#080a0e"); rgba[out_b > 0.3, 3] = 255.0
+    rgba[out_r > 0.3, :3] = hexc("#a81010"); rgba[out_r > 0.3, 3] = 255.0
+    rgba[m > 0.3, :3] = grad[m > 0.3]; rgba[m > 0.3, 3] = 255.0
+    txt = Image.fromarray(rgba.astype(np.uint8), "RGBA")
+    im.alpha_composite(txt, ((W - txt.width) // 2, (H - txt.height) // 2))
+    return im.convert("RGB")
+
+
+def _gen_pit_arrows():
+    """256x256 RGBA road stencil with bright yellow/white entry chevrons pointing into pit lane."""
+    W = H = 256
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    # 3 crisp painted forward-angled yellow chevrons with dark outline
+    for cy in (42, 118, 194):
+        pts = [(28, cy + 36), (128, cy - 22), (228, cy + 36), (228, cy + 12), (128, cy - 46), (28, cy + 12)]
+        d.polygon(pts, fill=(255, 224, 24, 240), outline=(24, 24, 30, 220), width=4)
+    # Painted white guide stripes along both edges
+    d.rectangle([6, 0, 18, H], fill=(250, 250, 245, 225))
+    d.rectangle([W - 18, 0, W - 6, H], fill=(255, 212, 24, 225))
+    return im
+
+
 def run():
     save(_gen_crowd(night=False, seed=101), "crowd.png", "RGB")
     save(_gen_crowd(night=True, seed=102), "crowd_night.png", "RGB")
@@ -1068,3 +1123,5 @@ def run():
     save(_gen_light_tower(), "light_tower.png", "RGBA")
     save(_gen_tire_stack(), "tire_stack.png", "RGB")
     save(_gen_startgantry(), "startgantry.png", "RGB")
+    save(_gen_pit_sign(), "pit_sign.png", "RGB")
+    save(_gen_pit_arrows(), "pit_arrows.png", "RGBA")

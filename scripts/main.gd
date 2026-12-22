@@ -4,6 +4,7 @@ extends Node
 var _menus: MenusUI
 var _race: RaceScene
 var _scanlines: ScanlinesOverlay
+var _first_boot := true
 
 
 func _ready() -> void:
@@ -23,8 +24,11 @@ func _show_menus(to_results: bool) -> void:
 	_menus.visible = true
 	if to_results:
 		_menus.show_results()
+	elif _first_boot:
+		_first_boot = false
+		_menus.show_screen(MenusUI.Screen.DISCLAIMER, true)
 	else:
-		_menus.show_screen(MenusUI.Screen.TITLE)
+		_menus.show_screen(MenusUI.Screen.TITLE, true)
 
 
 func _start_race() -> void:

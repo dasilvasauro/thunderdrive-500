@@ -5,16 +5,19 @@ extends Node3D
 
 var track: TrackData.BakedTrack
 var sky_cylinder: MeshInstance3D
+var sun_dir := Vector3(0.5, 0.6, -0.5).normalized()
 var start_lights: Array[StandardMaterial3D] = []
 var crowd_mats: Array[StandardMaterial3D] = []
 var searchlights: Array[Node3D] = []
-var blimp: Node3D
 var _firework_timer := 0.0
 var _fireworks: Array = [] # [{node, vel, life, max_life, burst, color, particles}]
 var _flash_sprites: Array[Sprite3D] = []
 var _time := 0.0
 var _flare_tex: Texture2D
 var _rng := RandomNumberGenerator.new()
+var _carving_xz := Vector2(1e9, 1e9)
+var _pit_beacon_mats: Array[StandardMaterial3D] = []
+var _pit_arrow_mat: StandardMaterial3D
 
 
 func build(baked: TrackData.BakedTrack, suit_color: Color) -> void:
@@ -26,6 +29,7 @@ func build(baked: TrackData.BakedTrack, suit_color: Color) -> void:
 	_build_sky_cylinder()
 	_build_ground_plane()
 	_build_road_and_curbs()
+	_build_terrain_skirts()
 	_build_walls_and_fences()
 	_build_pit_lane(suit_color)
 	_build_start_gantry()
@@ -58,48 +62,26 @@ func _build_environment() -> void:
 	var rot: Vector3 = def.sun_rot
 	sun.rotation_degrees = rot
 	sun.shadow_enabled = false # keep 60fps rock-solid on mobile GL Compatibility
+	sun_dir = sun.basis.z.normalized()
 	add_child(sun)
 
 
 func _build_sky_cylinder() -> void:
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = 950.0
-	mesh.bottom_radius = 950.0
-	mesh.height = 460.0
+	# Seamless spherical sky dome using sky_dome.gdshader (zero cylinder cap seam!)
+	var mesh := SphereMesh.new()
+	mesh.radius = 1200.0
+	mesh.height = 2400.0
 	mesh.radial_segments = 36
-	mesh.rings = 1
-	mesh.cap_top = false
-	mesh.cap_bottom = false
+	mesh.rings = 18
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = Game.tex(track.def.backdrop, false)
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_FRONT
-	mat.disable_fog = true
-	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/sky_dome.gdshader")
+	mat.set_shader_parameter("sky_tex", Game.tex(track.def.backdrop, false))
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	sky_cylinder = mi
-
-	# Seamless unshaded cap closing the top rim (avoids tonemap/sRGB mismatch with Environment bg)
-	var cap := MeshInstance3D.new()
-	var dm := CylinderMesh.new()
-	dm.top_radius = 955.0
-	dm.bottom_radius = 955.0
-	dm.height = 1.0
-	dm.radial_segments = 36
-	cap.mesh = dm
-	var mat_cap := StandardMaterial3D.new()
-	mat_cap.albedo_color = track.def.sky_top
-	mat_cap.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat_cap.disable_fog = true
-	mat_cap.cull_mode = BaseMaterial3D.CULL_DISABLED
-	cap.material_override = mat_cap
-	cap.position = Vector3(0, 229.5, 0)
-	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	sky_cylinder.add_child(cap)
 
 
 func _build_ground_plane() -> void:
@@ -114,6 +96,132 @@ func _build_ground_plane() -> void:
 	mat.roughness = 0.95
 	mi.material_override = mat
 	add_child(mi)
+
+
+func _safe_skirt_run(edge_pos: Vector3, dir_xz: Vector3, self_idx: int, max_run: float) -> float:
+	# Clamp skirt horizontal span so it NEVER cuts into a neighboring hairpin/chicane leg!
+	var n := track.count
+	var safe := max_run
+	for k in range(0, n, 2):
+		var d_idx := absi(k - self_idx)
+		d_idx = mini(d_idx, n - d_idx)
+		if d_idx <= 12:
+			continue
+		var tp := track.pos[k]
+		var to_k := Vector2(tp.x - edge_pos.x, tp.z - edge_pos.z)
+		var proj := to_k.dot(Vector2(dir_xz.x, dir_xz.z))
+		if proj < -4.0 or proj > max_run + 22.0:
+			continue
+		var perp := absf(to_k.x * (-dir_xz.z) + to_k.y * dir_xz.x)
+		var half_w := float(track.width[k]) + 3.8
+		if perp < half_w:
+			safe = minf(safe, maxf(1.5, proj - half_w))
+	return safe
+
+
+func _build_terrain_skirts() -> void:
+	# Continuous sloped embankment hugging cleanly OUTSIDE the retaining wall (and pit apron),
+	# always sloping strictly downward and clamped against neighboring track segments!
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := track.count
+	var step := track.step
+	var ground_y := -0.45
+	for side_v in [-1.0, 1.0]:
+		var side := float(side_v)
+		for i in n:
+			var i1 := (i + 1) % n
+			var s0 := float(i) * step
+			var s1 := float(i1) * step
+			var p0 := track.pos[i]; var p1 := track.pos[i1]
+			var r0 := track.right[i]; var r1 := track.right[i1]
+			var w0 := track.width[i]; var w1 := track.width[i1]
+
+			var lat0 := side * (w0 + 2.35)
+			var lat1 := side * (w1 + 2.35)
+			if side == track.pit_side:
+				var pb0 := track.pit_blend(s0)
+				if pb0 > 0.01:
+					var pw_eff0 := lerpf(4.2, 5.2, smoothstep(0.0, 0.15, pb0))
+					var pc0 := track.pit_lane_center(s0) + side * (pw_eff0 + 0.25)
+					if absf(pc0) > absf(lat0):
+						lat0 = pc0
+				var pb1 := track.pit_blend(s1)
+				if pb1 > 0.01:
+					var pw_eff1 := lerpf(4.2, 5.2, smoothstep(0.0, 0.15, pb1))
+					var pc1 := track.pit_lane_center(s1) + side * (pw_eff1 + 0.25)
+					if absf(pc1) > absf(lat1):
+						lat1 = pc1
+
+			var e0 := p0 + r0 * lat0 - Vector3(0, 0.08, 0)
+			var e1 := p1 + r1 * lat1 - Vector3(0, 0.08, 0)
+
+			var rf0 := Vector3(r0.x, 0.0, r0.z)
+			rf0 = rf0.normalized() if rf0.length_squared() > 0.001 else Vector3.RIGHT
+			var rf1 := Vector3(r1.x, 0.0, r1.z)
+			rf1 = rf1.normalized() if rf1.length_squared() > 0.001 else Vector3.RIGHT
+
+			var run0 := _safe_skirt_run(e0, rf0 * side, i, 26.0)
+			var run1 := _safe_skirt_run(e1, rf1 * side, i1, 26.0)
+			var o0 := Vector3(e0.x, minf(e0.y - 0.15, ground_y), e0.z) + rf0 * (side * run0)
+			var o1 := Vector3(e1.x, minf(e1.y - 0.15, ground_y), e1.z) + rf1 * (side * run1)
+
+			var v0 := float(i) * step / 18.0
+			var v1 := float(i + 1) * step / 18.0
+			var nrm := (e0 - o0).cross(e1 - o0).normalized()
+			if nrm.y < 0.0:
+				nrm = -nrm
+			if side > 0.0:
+				_add_quad(st, e0, o0, o1, e1, Vector2(0.0, v0), Vector2(2.0, v0), Vector2(2.0, v1), Vector2(0.0, v1), nrm)
+			else:
+				_add_quad(st, o0, e0, e1, o1, Vector2(2.0, v0), Vector2(0.0, v0), Vector2(0.0, v1), Vector2(2.0, v1), nrm)
+
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = Game.tex(track.def.ground_tex, true)
+	mat.roughness = 0.96
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mat
+	add_child(mi)
+
+
+func _is_clear_of_track(world_xz: Vector2, min_dist: float) -> bool:
+	var n := track.count
+	for k in range(0, n, 2):
+		var tp := track.pos[k]
+		var dx := world_xz.x - tp.x
+		var dz := world_xz.y - tp.z
+		var req := float(track.width[k]) + min_dist
+		if track.pit_blend(float(k) * track.step) > 0.02:
+			req += 12.0
+		if dx * dx + dz * dz < req * req:
+			return false
+	return true
+
+
+func _ground_y_at(d: Dictionary, lat: float) -> float:
+	var p: Vector3 = (d.pos as Vector3) + (d.right as Vector3) * lat
+	var hw := float(d.width) + 2.35
+	var abs_lat := absf(lat)
+	if abs_lat <= hw:
+		return p.y
+	var edge_p: Vector3 = (d.pos as Vector3) + (d.right as Vector3) * (signf(lat) * hw)
+	var t := clampf((abs_lat - hw) / 26.0, 0.0, 1.0)
+	return lerpf(edge_p.y - 0.08, -0.45, t)
+
+
+func _upright_xf(d: Dictionary, lat: float, base_y: float) -> Transform3D:
+	var p: Vector3 = (d.pos as Vector3) + (d.right as Vector3) * lat
+	p.y = base_y
+	var f: Vector3 = Vector3(d.fwd.x, 0.0, d.fwd.z)
+	if f.length_squared() < 0.0001:
+		f = Vector3(0, 0, -1)
+	f = f.normalized()
+	var r := f.cross(Vector3.UP).normalized()
+	var b := Basis(r, Vector3.UP, -f)
+	return Transform3D(b, p)
+
 
 
 func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3,
@@ -155,8 +263,12 @@ func _build_road_and_curbs() -> void:
 		_add_quad(st_road, l0, rr0, rr1, l1, Vector2(0, v0), Vector2(2.0, v0), Vector2(2.0, v1), Vector2(0, v1), nrm)
 
 		# White edge stripes & dashed center line
+		var s_mid := float(i) * step
+		var pit_open := track.pit_blend(s_mid) > 0.01
 		for side_v in [-1.0, 1.0]:
 			var side := float(side_v)
+			if side == track.pit_side and pit_open:
+				continue
 			var sl0 := p0 + r0 * (side * (w0 - 0.55)) + u0 * 0.03
 			var sr0 := p0 + r0 * (side * (w0 - 0.15)) + u0 * 0.03
 			var sl1 := p1 + r1 * (side * (w1 - 0.55)) + u1 * 0.03
@@ -179,6 +291,8 @@ func _build_road_and_curbs() -> void:
 			var cv1 := float(i + 1) * step / 6.0
 			for side_v in [-1.0, 1.0]:
 				var side := float(side_v)
+				if side == track.pit_side and pit_open:
+					continue
 				var in0 := p0 + r0 * (side * (w0 - 0.1)) + u0 * 0.04
 				var out0 := p0 + r0 * (side * (w0 + 1.5)) + u0 * 0.18
 				var in1 := p1 + r1 * (side * (w1 - 0.1)) + u1 * 0.04
@@ -256,7 +370,7 @@ func _build_walls_and_fences() -> void:
 			var side := float(side_v)
 			# Skip inner wall where pit lane opens up!
 			var pit_b := track.pit_blend(s_mid)
-			if side == track.pit_side and pit_b > 0.05:
+			if side == track.pit_side and pit_b > 0.01:
 				continue
 			var off0 := side * (w0 + 2.2)
 			var off1 := side * (w1 + 2.2)
@@ -294,15 +408,22 @@ func _build_walls_and_fences() -> void:
 	add_child(m_fence)
 
 
-func _build_pit_lane(suit_color: Color) -> void:
+func _build_pit_lane(_suit_color: Color) -> void:
 	var st_pit := SurfaceTool.new()
 	st_pit.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_div := SurfaceTool.new()
 	st_div.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_arr := SurfaceTool.new()
+	st_arr.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var n := track.count
 	var step := track.step
 	var side := track.pit_side
+	var total_len := track.pit_total_len()
+	var ent_len := track.pit_entry_len()
+	var ext_len := track.pit_exit_len()
+	var pw := 5.2
+
 	for i in n:
 		var s0 := float(i) * step
 		var s1 := float((i + 1) % n) * step
@@ -316,30 +437,58 @@ func _build_pit_lane(suit_color: Color) -> void:
 		var u0 := track.up[i]; var u1 := track.up[i1]
 		var c0 := track.pit_lane_center(s0)
 		var c1 := track.pit_lane_center(s1)
-		var pw := 5.2
-		var a0 := p0 + r0 * (c0 - pw) + u0 * 0.02
-		var d0 := p0 + r0 * (c0 + pw) + u0 * 0.02
-		var a1 := p1 + r1 * (c1 - pw) + u1 * 0.02
-		var d1 := p1 + r1 * (c1 + pw) + u1 * 0.02
+		var pw_eff0 := lerpf(4.2, pw, smoothstep(0.0, 0.15, b0))
+		var pw_eff1 := lerpf(4.2, pw, smoothstep(0.0, 0.15, b1))
+		var out_lat0 := c0 + side * pw_eff0
+		var out_lat1 := c1 + side * pw_eff1
+		var in_edge0 := c0 - side * pw
+		var in_edge1 := c1 - side * pw
+		var a0 := p0 + r0 * (out_lat0 if side < 0.0 else in_edge0) + u0 * 0.02
+		var d0 := p0 + r0 * (in_edge0 if side < 0.0 else out_lat0) + u0 * 0.02
+		var a1 := p1 + r1 * (out_lat1 if side < 0.0 else in_edge1) + u1 * 0.02
+		var d1 := p1 + r1 * (in_edge1 if side < 0.0 else out_lat1) + u1 * 0.02
 		var v0 := float(i) * step / 12.0
 		var v1 := float(i + 1) * step / 12.0
 		_add_quad(st_pit, a0, d0, d1, a1, Vector2(0, v0), Vector2(1, v0), Vector2(1, v1), Vector2(0, v1), u0)
 
-		# Low dividing wall between main track and pit lane (only in the middle 65% so entry/exit are open)
-		if b0 > 0.92 and b1 > 0.92:
+		# Outer retaining wall blended smoothly into main track inner wall with zero gap
+		var ob0 := p0 + r0 * out_lat0
+		var ob1 := p1 + r1 * out_lat1
+		var ot0 := ob0 + u0 * 1.45
+		var ot1 := ob1 + u1 * 1.45
+		if side > 0.0:
+			_add_quad(st_div, ob0, ot0, ot1, ob1, Vector2(v0, 1), Vector2(v0, 0), Vector2(v1, 0), Vector2(v1, 1), -r0 * side)
+		else:
+			_add_quad(st_div, ob1, ot1, ot0, ob0, Vector2(v1, 1), Vector2(v1, 0), Vector2(v0, 0), Vector2(v0, 1), -r0 * side)
+
+		# Painted yellow chevron arrows guiding player through the pit entry mouth
+		var din0 := track.pit_dist_in(s0)
+		var din1 := track.pit_dist_in(s1)
+		if din0 >= 8.0 and din0 <= ent_len and din1 >= 0.0:
+			var aw := 2.4
+			var al0 := p0 + r0 * (c0 - aw) + u0 * 0.08
+			var ar0 := p0 + r0 * (c0 + aw) + u0 * 0.08
+			var al1 := p1 + r1 * (c1 - aw) + u1 * 0.08
+			var ar1 := p1 + r1 * (c1 + aw) + u1 * 0.08
+			var av0 := 1.0 - fmod(din0 / 9.0, 1.0)
+			var av1 := av0 - (step / 9.0)
+			_add_quad(st_arr, al0, ar0, ar1, al1, Vector2(0, av0), Vector2(1, av0), Vector2(1, av1), Vector2(0, av1), u0)
+
+		# Dividing wall strictly between main track and pit lane (open entry & exit mouths)
+		if din0 >= ent_len and din0 <= (total_len - ext_len):
 			var div_lat0 := side * (track.width[i] + 1.8)
 			var div_lat1 := side * (track.width[i1] + 1.8)
 			var wb0 := p0 + r0 * div_lat0
 			var wb1 := p1 + r1 * div_lat1
-			var wt0 := wb0 + u0 * 1.15
-			var wt1 := wb1 + u1 * 1.15
+			var wt0 := wb0 + u0 * 1.25
+			var wt1 := wb1 + u1 * 1.25
 			_add_quad(st_div, wb0, wt0, wt1, wb1, Vector2(v0, 1), Vector2(v0, 0), Vector2(v1, 0), Vector2(v1, 1), -r0 * side)
 
 	var m_pit := MeshInstance3D.new()
 	m_pit.mesh = st_pit.commit()
 	var mat_pit := StandardMaterial3D.new()
 	mat_pit.albedo_texture = Game.tex("concrete.png", true)
-	mat_pit.albedo_color = Color(0.75, 0.75, 0.78)
+	mat_pit.albedo_color = Color(0.76, 0.76, 0.80)
 	m_pit.material_override = mat_pit
 	add_child(m_pit)
 
@@ -351,24 +500,62 @@ func _build_pit_lane(suit_color: Color) -> void:
 	m_div.material_override = mat_div
 	add_child(m_div)
 
-	# Pit garages along the inside of the pit lane
+	var m_arr := MeshInstance3D.new()
+	m_arr.mesh = st_arr.commit()
+	_pit_arrow_mat = StandardMaterial3D.new()
+	_pit_arrow_mat.albedo_texture = Game.tex("pit_arrows.png", true)
+	_pit_arrow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_pit_arrow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_pit_arrow_mat.emission_enabled = true
+	_pit_arrow_mat.emission = Color(1.0, 0.82, 0.08)
+	_pit_arrow_mat.emission_energy_multiplier = 0.45
+	_pit_arrow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m_arr.material_override = _pit_arrow_mat
+	add_child(m_arr)
+
+	# Bright hazard crash-cushion nose at the exact start of the dividing wall
+	var d_nose := track.sample(track.wrap_s(track.pit_start + ent_len))
+	var nose_lat := side * (float(d_nose.width) + 1.8)
+	var mat_haz := StandardMaterial3D.new()
+	mat_haz.albedo_color = Color(1.0, 0.82, 0.06)
+	mat_haz.emission_enabled = true
+	mat_haz.emission = Color(1.0, 0.56, 0.04)
+	mat_haz.emission_energy_multiplier = 0.85
+	var nose := MeshInstance3D.new()
+	var nm := BoxMesh.new()
+	nm.size = Vector3(1.5, 1.75, 2.4)
+	nose.mesh = nm
+	nose.material_override = mat_haz
+	nose.transform = _frame_at(d_nose, nose_lat, 0.88)
+	add_child(nose)
+	var nose_top := MeshInstance3D.new()
+	var ntm := BoxMesh.new()
+	ntm.size = Vector3(1.6, 0.35, 2.5)
+	nose_top.mesh = ntm
+	var mat_blk := StandardMaterial3D.new()
+	mat_blk.albedo_color = Color(0.08, 0.09, 0.12)
+	nose_top.material_override = mat_blk
+	nose_top.transform = _frame_at(d_nose, nose_lat, 1.65)
+	add_child(nose_top)
+
+	# Pit garages upright along the inside of the pit lane, anchored down to y=-2.5
 	var mat_gar := StandardMaterial3D.new()
 	mat_gar.albedo_texture = Game.tex("garage.png", true)
-	var mat_roof := StandardMaterial3D.new()
-	mat_roof.albedo_color = Color(0.22, 0.24, 0.3)
 	var gar_count := 8
 	for g in gar_count:
 		var gs := track.wrap_s(track.pit_box_s + (float(g) - 3.5) * 14.0)
 		if track.pit_blend(gs) < 0.8:
 			continue
 		var d := track.sample(gs)
-		var g_lat := track.pit_lane_center(gs) + side * 8.0
+		var g_lat := track.pit_lane_center(gs) + side * 8.4
+		var top_y: float = (d.pos as Vector3).y + 4.8
+		var gh := maxf(5.0, top_y - (-2.5))
 		var box := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(6.5, 4.6, 12.5)
+		bm.size = Vector3(6.8, gh, 12.5)
 		box.mesh = bm
 		box.material_override = mat_gar
-		box.transform = _frame_at(d, g_lat, 2.3)
+		box.transform = _upright_xf(d, g_lat, -2.5 + gh * 0.5)
 		add_child(box)
 
 	# Yellow highlighted Player Pit Box with checkered border (no crew figures)
@@ -393,44 +580,164 @@ func _build_pit_lane(suit_color: Color) -> void:
 	mat_pad.albedo_color = Color(1.0, 0.82, 0.05)
 	mat_pad.emission_enabled = true
 	mat_pad.emission = Color(1.0, 0.72, 0.0)
-	mat_pad.emission_energy_multiplier = 0.45
+	mat_pad.emission_energy_multiplier = 0.55
 	pad.material_override = mat_pad
 	pad.transform = _frame_at(pb, pb_lat, 0.05)
 	add_child(pad)
 
-	# "PIT IN" bright sign at pit entry
-	var pe := track.sample(track.pit_start + 12.0)
-	var sign_m := MeshInstance3D.new()
-	var sm := BoxMesh.new()
-	sm.size = Vector3(5.0, 2.2, 0.4)
-	sign_m.mesh = sm
-	var mat_sign := StandardMaterial3D.new()
-	mat_sign.albedo_color = Color(1.0, 0.85, 0.0)
-	mat_sign.emission_enabled = true
-	mat_sign.emission = Color(1.0, 0.65, 0.0)
-	mat_sign.emission_energy_multiplier = 0.7
-	sign_m.material_override = mat_sign
-	sign_m.transform = _frame_at(pe, side * (pe.width + 2.5), 4.2)
-	add_child(sign_m)
+	# Overhead "PIT IN" Gantry Arch spanning strictly the pit lane mouth (between divider & outer pit wall)
+	var mat_steel := StandardMaterial3D.new()
+	mat_steel.albedo_color = Color(0.68, 0.72, 0.80)
+	mat_steel.metallic = 0.35
+	var arch_s := track.wrap_s(track.pit_start + ent_len * 0.96)
+	var pe := track.sample(arch_s)
+	var pe_c := track.pit_lane_center(arch_s)
+	var div_lat := side * (float(pe.width) + 1.8)
+	var outer_lat := pe_c + side * (pw + 0.5)
+	var mid_lat := (div_lat + outer_lat) * 0.5
+	var half_w := absf(outer_lat - div_lat) * 0.5
+	var pe_y: float = (pe.pos as Vector3).y
+	var arch_top := pe_y + 6.4
+	var arch_h := maxf(7.5, arch_top - (-2.5))
+	var arch_node := Node3D.new()
+	arch_node.transform = _upright_xf(pe, mid_lat, 0.0)
+	add_child(arch_node)
+	for sx in [-half_w, half_w]:
+		var post := MeshInstance3D.new()
+		var pbm := BoxMesh.new()
+		pbm.size = Vector3(0.75, arch_h, 0.75)
+		post.mesh = pbm
+		post.material_override = mat_steel
+		post.position = Vector3(sx, -2.5 + arch_h * 0.5, 0.0)
+		arch_node.add_child(post)
+	var beam := MeshInstance3D.new()
+	var bb_m := BoxMesh.new()
+	bb_m.size = Vector3(half_w * 2.0 + 1.2, 2.7, 0.7)
+	beam.mesh = bb_m
+	beam.material_override = mat_blk
+	beam.position = Vector3(0.0, arch_top, 0.0)
+	arch_node.add_child(beam)
+	var mat_psign := StandardMaterial3D.new()
+	mat_psign.albedo_texture = Game.tex("pit_sign.png", true)
+	mat_psign.emission_enabled = true
+	mat_psign.emission_texture = mat_psign.albedo_texture
+	mat_psign.emission_energy_multiplier = 0.75
+	var q_sign := QuadMesh.new()
+	q_sign.size = Vector2(half_w * 2.0 + 0.9, 2.6)
+	for side_z in [1.0, -1.0]:
+		var sface := MeshInstance3D.new()
+		sface.mesh = q_sign
+		sface.material_override = mat_psign
+		sface.position = Vector3(0.0, arch_top, side_z * 0.38)
+		if side_z < 0.0:
+			sface.rotation.y = PI
+		arch_node.add_child(sface)
+
+	# 4 pulsing urgency beacon lamps along top of PIT IN gantry arch
+	_pit_beacon_mats.clear()
+	var lamp_sp := SphereMesh.new()
+	lamp_sp.radius = 0.55
+	lamp_sp.height = 1.10
+	lamp_sp.radial_segments = 10
+	lamp_sp.rings = 5
+	for li in 4:
+		var lm := StandardMaterial3D.new()
+		lm.albedo_color = Color("ffd818")
+		lm.emission_enabled = true
+		lm.emission = Color("ffd818")
+		lm.emission_energy_multiplier = 0.6
+		var lx := lerpf(-half_w * 0.78, half_w * 0.78, float(li) / 3.0)
+		var lmi := MeshInstance3D.new()
+		lmi.mesh = lamp_sp
+		lmi.material_override = lm
+		lmi.position = Vector3(lx, arch_top + 1.65, 0.0)
+		arch_node.add_child(lmi)
+		_pit_beacon_mats.append(lm)
+
+	# 2 flashing entry pylons flanking the exact pit entry mouth (pit_start + 6.0)
+	var mouth_s := track.wrap_s(track.pit_start + 6.0)
+	var md_in := track.sample(mouth_s)
+	var m_y: float = (md_in.pos as Vector3).y
+	var m_b := track.pit_blend(mouth_s)
+	var m_c := track.pit_lane_center(mouth_s)
+	var m_out := m_c + side * (lerpf(4.2, pw, smoothstep(0.0, 0.15, m_b)) + 0.35)
+	var m_in := side * (float(md_in.width) + 2.35)
+	for p_lat in [m_in, m_out]:
+		var py_node := Node3D.new()
+		py_node.transform = _upright_xf(md_in, float(p_lat), 0.0)
+		add_child(py_node)
+		var py_h := maxf(3.2, (m_y + 2.6) - (-2.5))
+		var post := MeshInstance3D.new()
+		var pbm := BoxMesh.new()
+		pbm.size = Vector3(0.45, py_h, 0.45)
+		post.mesh = pbm
+		post.material_override = mat_blk
+		post.position = Vector3(0.0, -2.5 + py_h * 0.5, 0.0)
+		py_node.add_child(post)
+		var bm_mat := StandardMaterial3D.new()
+		bm_mat.albedo_color = Color("ffd818")
+		bm_mat.emission_enabled = true
+		bm_mat.emission = Color("ffd818")
+		bm_mat.emission_energy_multiplier = 0.6
+		var head := MeshInstance3D.new()
+		head.mesh = lamp_sp
+		head.material_override = bm_mat
+		head.position = Vector3(0.0, m_y + 2.8, 0.0)
+		py_node.add_child(head)
+		_pit_beacon_mats.append(bm_mat)
+
+	# 3 glowing yellow/black chevron marker boards leading into the pit entry
+	for off_m in [90.0, 55.0, 20.0]:
+		var ms := track.wrap_s(track.pit_start - float(off_m))
+		var md := track.sample(ms)
+		var m_lat := side * (float(md.width) + 2.8)
+		var m_top: float = (md.pos as Vector3).y + 3.4
+		var m_node := Node3D.new()
+		m_node.transform = _upright_xf(md, m_lat, 0.0)
+		add_child(m_node)
+		var mh := maxf(4.5, m_top - (-2.5))
+		var mp := MeshInstance3D.new()
+		var mpm := BoxMesh.new()
+		mpm.size = Vector3(0.4, mh, 0.4)
+		mp.mesh = mpm
+		mp.material_override = mat_steel
+		mp.position = Vector3(0.0, -2.5 + mh * 0.5, 0.0)
+		m_node.add_child(mp)
+		var mb_panel := MeshInstance3D.new()
+		var mbm := QuadMesh.new()
+		mbm.size = Vector2(4.6, 1.35)
+		mb_panel.mesh = mbm
+		mb_panel.material_override = mat_psign
+		mb_panel.position = Vector3(0.0, m_top, 0.22)
+		m_node.add_child(mb_panel)
+		var mb_back := MeshInstance3D.new()
+		mb_back.mesh = mbm
+		mb_back.material_override = mat_blk
+		mb_back.position = Vector3(0.0, m_top, -0.22)
+		mb_back.rotation.y = PI
+		m_node.add_child(mb_back)
 
 
 func _build_start_gantry() -> void:
 	var d := track.sample(0.0)
 	var w: float = d.width + 2.4
+	var base_y: float = (d.pos as Vector3).y
 	var gantry := Node3D.new()
-	gantry.transform = _frame_at(d, 0.0, 0.0)
+	gantry.transform = _upright_xf(d, 0.0, base_y)
 	add_child(gantry)
 
 	var mat_steel := StandardMaterial3D.new()
 	mat_steel.albedo_color = Color(0.75, 0.78, 0.85)
 	mat_steel.metallic = 0.4
+	var post_h := 10.5 + maxf(0.0, base_y + 2.5)
+	var post_cy := 10.5 - post_h * 0.5
 	for sx in [-w, w]:
 		var post := MeshInstance3D.new()
 		var pm := BoxMesh.new()
-		pm.size = Vector3(1.1, 10.5, 1.1)
+		pm.size = Vector3(1.1, post_h, 1.1)
 		post.mesh = pm
 		post.material_override = mat_steel
-		post.position = Vector3(sx, 5.25, 0)
+		post.position = Vector3(sx, post_cy, 0)
 		gantry.add_child(post)
 
 	var mat_beam := StandardMaterial3D.new()
@@ -524,8 +831,10 @@ func _build_scenery() -> void:
 		var d := track.sample(float(frac) * track.length)
 		_add_grandstand(d, d.width + 13.0, 1.0, mat_crowd, mat_stand_base, is_night)
 
-	# 2. Billboards around the entire track (8 ads from billboards.png atlas)
+	# 2. Billboards around the entire track (8 ads from billboards.png atlas), anchored with steel posts
 	var bb_tex := Game.tex("billboards.png", true)
+	var mat_post := StandardMaterial3D.new()
+	mat_post.albedo_color = Color(0.32, 0.35, 0.42)
 	var bb_step := 95.0
 	var s := 28.0
 	var bb_idx := 0
@@ -534,6 +843,8 @@ func _build_scenery() -> void:
 		var side := 1.0 if (bb_idx % 2 == 0) else -1.0
 		if side == track.pit_side and track.pit_blend(s) > 0.05:
 			side = -side
+		var bb_lat := side * (float(d.width) + 5.8)
+		var bb_y: float = (d.pos as Vector3).y
 		var row := bb_idx % 8
 		var mat_bb := StandardMaterial3D.new()
 		mat_bb.albedo_texture = bb_tex
@@ -544,20 +855,32 @@ func _build_scenery() -> void:
 			mat_bb.emission_enabled = true
 			mat_bb.emission_texture = bb_tex
 			mat_bb.emission_energy_multiplier = 0.75
+		var holder := Node3D.new()
+		var xf := _upright_xf(d, bb_lat, 0.0)
+		xf.basis = xf.basis.rotated(Vector3.UP, -PI * 0.5 * side)
+		holder.transform = xf
+		add_child(holder)
+		var board_cy := bb_y + 3.6
 		var board := MeshInstance3D.new()
 		var qm := QuadMesh.new()
 		qm.size = Vector2(18.0, 4.2)
 		board.mesh = qm
 		board.material_override = mat_bb
-		var xf := _frame_at(d, side * (d.width + 5.5), 3.4)
-		# Face inward toward the road
-		xf.basis = xf.basis.rotated(d.up, -PI * 0.5 * side)
-		board.transform = xf
-		add_child(board)
+		board.position = Vector3(0.0, board_cy, 0.0)
+		holder.add_child(board)
+		var ph := maxf(3.0, (board_cy - 1.5) - (-2.5))
+		for px_off in [-6.5, 6.5]:
+			var post := MeshInstance3D.new()
+			var pbm := BoxMesh.new()
+			pbm.size = Vector3(0.45, ph, 0.45)
+			post.mesh = pbm
+			post.material_override = mat_post
+			post.position = Vector3(px_off, -2.5 + ph * 0.5, 0.0)
+			holder.add_child(post)
 		bb_idx += 1
 		s += bb_step
 
-	# 3. Light towers (stadium floodlights)
+	# 3. Light towers (stadium floodlights), anchored upright down to y=-2.5
 	var mat_pole := StandardMaterial3D.new()
 	mat_pole.albedo_color = Color(0.45, 0.48, 0.54)
 	var mat_lamps := StandardMaterial3D.new()
@@ -569,21 +892,23 @@ func _build_scenery() -> void:
 	var lt_count := 14 if (theme == "twilight" or theme == "night") else 8
 	for i in lt_count:
 		var d := track.sample(float(i) / float(lt_count) * track.length)
+		var top_y: float = (d.pos as Vector3).y + 26.0
+		var ph := maxf(26.0, top_y - (-2.5))
 		var tower := Node3D.new()
-		tower.transform = _frame_at(d, d.width + 18.0, 0.0)
+		tower.transform = _upright_xf(d, float(d.width) + 18.0, 0.0)
 		var pole := MeshInstance3D.new()
 		var pm := BoxMesh.new()
-		pm.size = Vector3(0.9, 26.0, 0.9)
+		pm.size = Vector3(0.9, ph, 0.9)
 		pole.mesh = pm
 		pole.material_override = mat_pole
-		pole.position = Vector3(0, 13.0, 0)
+		pole.position = Vector3(0, -2.5 + ph * 0.5, 0)
 		tower.add_child(pole)
 		var head := MeshInstance3D.new()
 		var hm := QuadMesh.new()
 		hm.size = Vector2(7.0, 3.8)
 		head.mesh = hm
 		head.material_override = mat_lamps
-		head.position = Vector3(-0.6, 25.5, 0)
+		head.position = Vector3(-0.6, top_y - 0.5, 0)
 		head.rotation.y = -PI * 0.5
 		tower.add_child(head)
 		if is_night:
@@ -592,7 +917,7 @@ func _build_scenery() -> void:
 			fl.pixel_size = 0.22
 			fl.modulate = Color(1.0, 0.95, 0.8, 0.75)
 			fl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			fl.position = Vector3(-1.0, 25.5, 0)
+			fl.position = Vector3(-1.0, top_y - 0.5, 0)
 			tower.add_child(fl)
 		add_child(tower)
 
@@ -604,12 +929,11 @@ func _build_scenery() -> void:
 
 	# 6. Theme-specific landmarks & foliage/buildings
 	if theme == "day" or theme == "twilight":
-		_build_trees("palm.png" if theme == "day" else "tree_round.png", 55)
-		_build_blimp()
+		_build_trees("palm.png" if theme == "day" else "tree_round.png", 60)
 	elif theme == "canyon":
-		_build_trees("tree_pine.png", 90)
-		_build_canyon_rocks()
+		_build_trees("tree_pine.png", 95)
 		_build_mascot_carving()
+		_build_canyon_rocks()
 	elif theme == "night":
 		_build_city_skyscrapers()
 		_build_searchlights()
@@ -623,24 +947,27 @@ func _build_overhead_bridges(bb_tex: Texture2D, is_night: bool) -> void:
 	for i in range(1, bridge_count):
 		var frac := float(i) / float(bridge_count)
 		var d := track.sample(frac * track.length)
-		var w: float = d.width + 2.8
+		var w: float = float(d.width) + 2.8
+		var base_y: float = (d.pos as Vector3).y
+		var span_y := base_y + 8.6
+		var ph := maxf(9.6, (span_y + 1.0) - (-2.5))
 		var bridge := Node3D.new()
-		bridge.transform = _frame_at(d, 0.0, 0.0)
+		bridge.transform = _upright_xf(d, 0.0, 0.0)
 		add_child(bridge)
 		for sx in [-w, w]:
 			var pillar := MeshInstance3D.new()
 			var pm := BoxMesh.new()
-			pm.size = Vector3(1.4, 9.6, 1.8)
+			pm.size = Vector3(1.4, ph, 1.8)
 			pillar.mesh = pm
 			pillar.material_override = mat_steel
-			pillar.position = Vector3(sx, 4.8, 0)
+			pillar.position = Vector3(sx, -2.5 + ph * 0.5, 0)
 			bridge.add_child(pillar)
 		var span := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(w * 2.0 + 1.8, 3.2, 1.8)
 		span.mesh = bm
 		span.material_override = mat_steel
-		span.position = Vector3(0, 8.6, 0)
+		span.position = Vector3(0, span_y, 0)
 		bridge.add_child(span)
 		var row := (i * 2) % 8
 		var mat_ad := StandardMaterial3D.new()
@@ -657,26 +984,28 @@ func _build_overhead_bridges(bb_tex: Texture2D, is_night: bool) -> void:
 			var panel := MeshInstance3D.new()
 			panel.mesh = q_ad
 			panel.material_override = mat_ad
-			panel.position = Vector3(0, 8.6, side_z * 0.94)
+			panel.position = Vector3(0, span_y, side_z * 0.94)
 			if side_z < 0.0:
 				panel.rotation.y = PI
 			bridge.add_child(panel)
 
 
 func _build_infield_towers(is_night: bool) -> void:
-	# Scoring pylon near Start/Finish (tall black LED-style tower)
+	# Scoring pylon near Start/Finish (tall black LED-style tower, anchored down to y=-2.5)
 	var d0 := track.sample(track.length * 0.04)
+	var p_top: float = (d0.pos as Vector3).y + 24.0
+	var p_h := maxf(24.0, p_top - (-2.5))
 	var pylon := Node3D.new()
-	pylon.transform = _frame_at(d0, -(d0.width + 22.0), 0.0)
+	pylon.transform = _upright_xf(d0, -(float(d0.width) + 22.0), 0.0)
 	add_child(pylon)
 	var mat_pylon := StandardMaterial3D.new()
 	mat_pylon.albedo_color = Color(0.10, 0.12, 0.16)
 	var body := MeshInstance3D.new()
 	var pm := BoxMesh.new()
-	pm.size = Vector3(3.2, 24.0, 3.2)
+	pm.size = Vector3(3.2, p_h, 3.2)
 	body.mesh = pm
 	body.material_override = mat_pylon
-	body.position = Vector3(0, 12.0, 0)
+	body.position = Vector3(0, -2.5 + p_h * 0.5, 0)
 	pylon.add_child(body)
 	var mat_led := StandardMaterial3D.new()
 	mat_led.albedo_color = Color(1.0, 0.72, 0.1)
@@ -689,13 +1018,15 @@ func _build_infield_towers(is_night: bool) -> void:
 		bm.size = Vector3(3.4, 1.2, 3.4)
 		bar.mesh = bm
 		bar.material_override = mat_led
-		bar.position = Vector3(0, 6.0 + float(row) * 2.6, 0)
+		bar.position = Vector3(0, p_top - 18.0 + float(row) * 2.6, 0)
 		pylon.add_child(bar)
 
-	# Race Control / Media Tower overlooking Start/Finish
+	# Race Control / Media Tower overlooking Start/Finish (anchored down to y=-2.5)
 	var d1 := track.sample(track.length * 0.96)
+	var t_top: float = (d1.pos as Vector3).y + 22.0
+	var t_h := maxf(22.0, t_top - (-2.5))
 	var tower := Node3D.new()
-	tower.transform = _frame_at(d1, d1.width + 32.0, 0.0)
+	tower.transform = _upright_xf(d1, float(d1.width) + 32.0, 0.0)
 	add_child(tower)
 	var mat_con := StandardMaterial3D.new()
 	mat_con.albedo_texture = Game.tex("building_night.png" if is_night else "building_day.png", true)
@@ -705,27 +1036,43 @@ func _build_infield_towers(is_night: bool) -> void:
 		mat_con.emission_energy_multiplier = 0.75
 	var base := MeshInstance3D.new()
 	var b1 := BoxMesh.new()
-	b1.size = Vector3(12.0, 22.0, 22.0)
+	b1.size = Vector3(12.0, t_h, 22.0)
 	base.mesh = b1
 	base.material_override = mat_con
-	base.position = Vector3(0, 11.0, 0)
+	base.position = Vector3(0, -2.5 + t_h * 0.5, 0)
 	tower.add_child(base)
 	var cab := MeshInstance3D.new()
 	var b2 := BoxMesh.new()
 	b2.size = Vector3(15.0, 5.5, 25.0)
 	cab.mesh = b2
 	cab.material_override = mat_con
-	cab.position = Vector3(0, 24.5, 0)
+	cab.position = Vector3(0, t_top + 2.5, 0)
 	tower.add_child(cab)
 
 
 func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material, mat_base: Material, is_night: bool) -> void:
+	if track.def.theme == "canyon" or track.def.theme == "night":
+		var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+		var center_p: Vector3 = (d.pos as Vector3) + r_flat * (side * (lat + 8.0))
+		if not _is_clear_of_track(Vector2(center_p.x, center_p.z), 10.0):
+			return
+	var deck_y: float = (d.pos as Vector3).y
 	var stand := Node3D.new()
-	var xf := _frame_at(d, side * lat, 0.0)
+	var xf := _upright_xf(d, side * lat, 0.0)
 	if side < 0.0:
-		xf.basis = xf.basis.rotated(d.up, PI)
+		xf.basis = xf.basis.rotated(Vector3.UP, PI)
 	stand.transform = xf
 	add_child(stand)
+
+	# Solid concrete foundation plinth reaching down to y=-2.5 so stands never float
+	var plinth_h := maxf(2.0, deck_y - (-2.5))
+	var plinth := MeshInstance3D.new()
+	var plm := BoxMesh.new()
+	plm.size = Vector3(18.0, plinth_h, 56.0)
+	plinth.mesh = plm
+	plinth.material_override = mat_base
+	plinth.position = Vector3(8.5, -2.5 + plinth_h * 0.5, 0.0)
+	stand.add_child(plinth)
 
 	# Sloped seating tier with animated crowd texture
 	var seat := MeshInstance3D.new()
@@ -733,17 +1080,18 @@ func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material
 	qm.size = Vector2(56.0, 22.0)
 	seat.mesh = qm
 	seat.material_override = mat_crowd
-	seat.position = Vector3(6.5, 6.2, 0.0)
+	seat.position = Vector3(6.5, deck_y + 6.2, 0.0)
 	seat.rotation = Vector3(deg_to_rad(-58.0), -PI * 0.5, 0.0)
 	stand.add_child(seat)
 
 	# Back wall & canopy roof
+	var back_h := 16.0 + plinth_h
 	var back := MeshInstance3D.new()
 	var bm := BoxMesh.new()
-	bm.size = Vector3(1.5, 16.0, 56.0)
+	bm.size = Vector3(1.5, back_h, 56.0)
 	back.mesh = bm
 	back.material_override = mat_base
-	back.position = Vector3(16.5, 8.0, 0)
+	back.position = Vector3(16.5, -2.5 + back_h * 0.5, 0)
 	stand.add_child(back)
 
 	var roof := MeshInstance3D.new()
@@ -751,7 +1099,7 @@ func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material
 	rm.size = Vector3(20.0, 1.0, 56.0)
 	roof.mesh = rm
 	roof.material_override = mat_base
-	roof.position = Vector3(7.5, 16.0, 0)
+	roof.position = Vector3(7.5, deck_y + 16.0, 0)
 	stand.add_child(roof)
 
 	# Camera flashes embedded in the crowd!
@@ -761,7 +1109,7 @@ func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material
 		sp.pixel_size = 0.09
 		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		sp.modulate = Color(1, 1, 1, 0)
-		sp.position = Vector3(_rng.randf_range(0.0, 13.0), _rng.randf_range(2.5, 11.0), _rng.randf_range(-24.0, 24.0))
+		sp.position = Vector3(_rng.randf_range(0.0, 13.0), deck_y + _rng.randf_range(2.5, 11.0), _rng.randf_range(-24.0, 24.0))
 		sp.set_meta("phase", _rng.randf_range(0.0, 10.0))
 		stand.add_child(sp)
 		_flash_sprites.append(sp)
@@ -777,71 +1125,264 @@ func _build_trees(tex_name: String, count: int) -> void:
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
 	var qm := QuadMesh.new()
 	qm.size = Vector2(9.0, 14.0)
+	var xfs: Array[Transform3D] = []
+	for _i in count:
+		for _try in 20:
+			var s := _rng.randf_range(0.0, track.length)
+			var d := track.sample(s)
+			var side := 1.0 if _rng.randf() > 0.45 else -1.0
+			if side == track.pit_side and track.pit_blend(s) > 0.05:
+				side = -side
+			var dist: float = float(d.width) + _rng.randf_range(16.0, 62.0)
+			var lat := side * dist
+			var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+			var p: Vector3 = (d.pos as Vector3) + r_flat * lat
+			if not _is_clear_of_track(Vector2(p.x, p.z), 9.0):
+				continue
+			var sc := _rng.randf_range(0.78, 1.38)
+			p.y = _ground_y_at(d, lat) + 7.0 * sc - 0.5
+			xfs.append(Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), p))
+			break
+	if xfs.is_empty():
+		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = qm
-	mm.instance_count = count
-	for i in count:
-		var s := _rng.randf_range(0.0, track.length)
-		var d := track.sample(s)
-		var side := 1.0 if _rng.randf() > 0.45 else -1.0
-		if side == track.pit_side and track.pit_blend(s) > 0.05:
-			side = -side
-		var dist: float = float(d.width) + _rng.randf_range(12.0, 55.0)
-		var p: Vector3 = (d.pos as Vector3) + (d.right as Vector3) * (side * dist)
-		p.y = maxf(p.y, 0.0) + 6.5
-		var sc := _rng.randf_range(0.75, 1.35)
-		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), p))
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = mat
 	add_child(mmi)
 
 
+func _build_mesa_mesh(seed_val: int, r_bot: float, r_top: float, height: float, tiers := 4) -> ArrayMesh:
+	# Organic sculpted stratified Arizona mesa/mountain mesh (replaces giant rectangular boxes!)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var segs := 14
+	var ang_warp := PackedFloat32Array()
+	for k in segs:
+		ang_warp.append(rng.randf_range(0.74, 1.24))
+
+	# Tier profile: wide flared talus skirt -> steep cliff strata -> slightly indented plateau cap
+	var ring_h: Array[float] = []
+	var ring_r: Array[float] = []
+	for ti in range(tiers + 1):
+		var t := float(ti) / float(tiers)
+		var y := t * height
+		var r_frac: float
+		if ti == 0:
+			r_frac = 1.0
+		elif ti == 1:
+			r_frac = 0.72
+		elif ti == 2:
+			r_frac = 0.58
+		elif ti == 3 and tiers >= 4:
+			r_frac = 0.44
+		else:
+			r_frac = 0.0
+		var r := lerpf(r_bot, r_top, 1.0 - r_frac) if ti > 0 else r_bot
+		if ti == 1:
+			r = lerpf(r_top, r_bot, 0.68)
+		elif ti == 2:
+			r = lerpf(r_top, r_bot, 0.46)
+		elif ti == 3 and tiers >= 4:
+			r = lerpf(r_top, r_bot, 0.20)
+		elif ti == tiers:
+			r = r_top
+		ring_h.append(y)
+		ring_r.append(r)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: Array = []
+	for ti in range(tiers + 1):
+		var pts: Array[Vector3] = []
+		var jag := 1.0 if ti == 0 else rng.randf_range(0.92, 1.08)
+		for k in segs:
+			var a := float(k) / float(segs) * TAU
+			var warp := ang_warp[k] * jag * rng.randf_range(0.94, 1.06)
+			var rx := cos(a) * ring_r[ti] * warp
+			var rz := sin(a) * ring_r[ti] * warp
+			var y_off := (rng.randf_range(-1.6, 2.2) if ti == tiers else 0.0)
+			pts.append(Vector3(rx, ring_h[ti] + y_off, rz))
+		rings.append(pts)
+
+	# Side cliff strata
+	for ti in range(tiers):
+		var r0: Array = rings[ti]
+		var r1: Array = rings[ti + 1]
+		var v0 := float(ti) * 0.65
+		var v1 := float(ti + 1) * 0.65
+		for k in segs:
+			var k1 := (k + 1) % segs
+			var a: Vector3 = r0[k]
+			var b: Vector3 = r0[k1]
+			var c: Vector3 = r1[k1]
+			var d: Vector3 = r1[k]
+			var u0 := float(k) / float(segs) * 4.0
+			var u1 := float(k + 1) / float(segs) * 4.0
+			var nrm := (b - a).cross(d - a).normalized()
+			# Ensure outward normal
+			var mid := (a + b + c + d) * 0.25
+			if nrm.dot(Vector3(mid.x, 0.0, mid.z)) < 0.0:
+				nrm = -nrm
+			_add_quad(st, a, b, c, d, Vector2(u0, v1), Vector2(u1, v1), Vector2(u1, v0), Vector2(u0, v0), nrm)
+
+	# Cap plateau top
+	var top_ring: Array = rings[tiers]
+	var center := Vector3(0.0, height + rng.randf_range(0.5, 3.2), 0.0)
+	for k in segs:
+		var k1 := (k + 1) % segs
+		var p0: Vector3 = top_ring[k]
+		var p1: Vector3 = top_ring[k1]
+		var nrm := (p1 - center).cross(p0 - center).normalized()
+		if nrm.y < 0.0:
+			nrm = -nrm
+		st.set_normal(nrm)
+		st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(center)
+		st.set_uv(Vector2(0.5 + p1.x / (r_top * 2.5), 0.5 + p1.z / (r_top * 2.5))); st.add_vertex(p1)
+		st.set_uv(Vector2(0.5 + p0.x / (r_top * 2.5), 0.5 + p0.z / (r_top * 2.5))); st.add_vertex(p0)
+
+	return st.commit()
+
+
 func _build_canyon_rocks() -> void:
 	var mat_rock := StandardMaterial3D.new()
 	mat_rock.albedo_texture = Game.tex("rock.png", true)
-	mat_rock.uv1_scale = Vector3(3.0, 2.0, 1.0)
-	mat_rock.roughness = 0.95
-	var bm := BoxMesh.new()
-	bm.size = Vector3(28.0, 42.0, 32.0)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = bm
-	var count := 28
-	mm.instance_count = count
-	for i in count:
-		var s := float(i) / float(count) * track.length
+	mat_rock.roughness = 0.96
+	mat_rock.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var mat_far := StandardMaterial3D.new()
+	mat_far.albedo_texture = Game.tex("rock.png", true)
+	mat_far.albedo_color = Color(0.86, 0.72, 0.64)
+	mat_far.roughness = 0.98
+	mat_far.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	# 3 sculpted mesa archetypes for organic variety along the canyon
+	const ARCH_R := [38.0, 46.0, 32.0]
+	var meshes: Array[ArrayMesh] = [
+		_build_mesa_mesh(101, 38.0, 17.0, 44.0, 4),
+		_build_mesa_mesh(207, 46.0, 26.0, 56.0, 4),
+		_build_mesa_mesh(313, 32.0, 10.0, 52.0, 4),
+	]
+
+	# Mid-distance canyon mesas (26 grounded formations cleared by FULL bounding radius!)
+	var placed := 0
+	for i in 60:
+		if placed >= 26:
+			break
+		var s := float(i) / 60.0 * track.length
 		var d := track.sample(s)
 		var side := 1.0 if (i % 2 == 0) else -1.0
 		if side == track.pit_side and track.pit_blend(s) > 0.05:
 			side = -side
-		var dist: float = float(d.width) + _rng.randf_range(34.0, 75.0)
-		var p: Vector3 = (d.pos as Vector3) + (d.right as Vector3) * (side * dist) + Vector3(0, 16.0, 0)
-		var b := Basis.from_euler(Vector3(0, _rng.randf_range(0, TAU), 0)).scaled(
-			Vector3(_rng.randf_range(0.8, 1.7), _rng.randf_range(0.7, 1.8), _rng.randf_range(0.8, 1.7)))
-		mm.set_instance_transform(i, Transform3D(b, p))
-	var mmi := MultiMeshInstance3D.new()
-	mmi.multimesh = mm
-	mmi.material_override = mat_rock
-	add_child(mmi)
+		var arch_idx := placed % meshes.size()
+		var sc_xz := _rng.randf_range(0.85, 1.35)
+		var sc_y := _rng.randf_range(0.75, 1.35)
+		var max_r := float(ARCH_R[arch_idx]) * 1.28 * sc_xz + 14.0
+		var dist: float = float(d.width) + max_r + _rng.randf_range(4.0, 28.0)
+		var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+		var p: Vector3 = (d.pos as Vector3) + r_flat * (side * dist)
+		if not _is_clear_of_track(Vector2(p.x, p.z), max_r):
+			continue
+		if Vector2(p.x, p.z).distance_to(_carving_xz) < 95.0:
+			continue
+		p.y = -2.5
+		var mi := MeshInstance3D.new()
+		mi.mesh = meshes[arch_idx]
+		mi.material_override = mat_rock
+		mi.transform = Transform3D(
+			Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3(sc_xz, sc_y, sc_xz)),
+			p)
+		add_child(mi)
+		placed += 1
+
+	# Distant monumental mountain horizon ring encircling the canyon
+	var cx := 0.0
+	var cz := 0.0
+	for k in range(0, track.count, 8):
+		cx += track.pos[k].x
+		cz += track.pos[k].z
+	var cnt := float(int((track.count + 7) / 8))
+	var center := Vector3(cx / maxf(1.0, cnt), 0.0, cz / maxf(1.0, cnt))
+	for i in 16:
+		var ang := float(i) / 16.0 * TAU + _rng.randf_range(-0.08, 0.08)
+		var arch_idx := (i + 1) % meshes.size()
+		var sc_xz := _rng.randf_range(2.6, 4.2)
+		var sc_y := _rng.randf_range(1.6, 2.8)
+		var max_r := float(ARCH_R[arch_idx]) * 1.28 * sc_xz + 20.0
+		var rad := _rng.randf_range(maxf(440.0, max_r + 280.0), maxf(580.0, max_r + 380.0))
+		var p := center + Vector3(cos(ang) * rad, -2.5, sin(ang) * rad)
+		if not _is_clear_of_track(Vector2(p.x, p.z), max_r):
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = meshes[arch_idx]
+		mi.material_override = mat_far
+		mi.transform = Transform3D(
+			Basis.from_euler(Vector3(0.0, ang + _rng.randf_range(-0.5, 0.5), 0.0)).scaled(Vector3(sc_xz, sc_y, sc_xz)),
+			p)
+		add_child(mi)
 
 
 func _build_mascot_carving() -> void:
-	# Giant stone mascot relief overlooking the canyon straight (homage to Daytona's cliff carving!)
+	# Giant stone mascot relief carved flush into a massive grounded 3D canyon cliff mesa
 	var d := track.sample(track.length * 0.34)
+	var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+	var dist := float(d.width) + 38.0
+	var front_xz := (d.pos as Vector3) + r_flat * dist
+	var mesa_xz := (d.pos as Vector3) + r_flat * (dist + 19.0)
+	while (not _is_clear_of_track(Vector2(front_xz.x, front_xz.z), 24.0) or not _is_clear_of_track(Vector2(mesa_xz.x, mesa_xz.z), 44.0)) and dist < 140.0:
+		dist += 6.0
+		front_xz = (d.pos as Vector3) + r_flat * dist
+		mesa_xz = (d.pos as Vector3) + r_flat * (dist + 19.0)
+	_carving_xz = Vector2(front_xz.x, front_xz.z)
+	var road_y: float = (d.pos as Vector3).y
+
+	var holder := Node3D.new()
+	var xf := _upright_xf(d, dist, 0.0)
+	# Rotate so local +Z faces inward across the track toward approaching cars
+	xf.basis = xf.basis.rotated(Vector3.UP, -PI * 0.28)
+	holder.transform = xf
+	add_child(holder)
+
+	var mat_rock := StandardMaterial3D.new()
+	mat_rock.albedo_texture = Game.tex("rock.png", true)
+	mat_rock.roughness = 0.96
+	mat_rock.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	# Compact grounded cliff mesa behind the relief (reaches down to y=-2.5!)
+	var mesa_h := maxf(54.0, road_y + 46.0 - (-2.5))
+	var mesa := MeshInstance3D.new()
+	mesa.mesh = _build_mesa_mesh(777, 32.0, 22.0, mesa_h, 4)
+	mesa.material_override = mat_rock
+	mesa.position = Vector3(0.0, -2.5, -19.0)
+	mesa.scale = Vector3(1.15, 1.0, 0.85)
+	holder.add_child(mesa)
+
+	# Flat carved stone cliff face block anchored down to y=-2.5 and rising above the road
+	var slab_h := maxf(42.0, road_y + 38.0 - (-2.5))
+	var slab := MeshInstance3D.new()
+	var sbm := BoxMesh.new()
+	sbm.size = Vector3(38.0, slab_h, 12.0)
+	slab.mesh = sbm
+	slab.material_override = mat_rock
+	slab.position = Vector3(0.0, -2.5 + slab_h * 0.5, -4.0)
+	holder.add_child(slab)
+
+	# Relief carving panel sitting flush on the carved stone slab front face above road height
 	var cliff := MeshInstance3D.new()
 	var qm := QuadMesh.new()
-	qm.size = Vector2(46.0, 46.0)
+	qm.size = Vector2(34.0, 32.0)
 	cliff.mesh = qm
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = Game.tex("carving.png", true)
-	mat.roughness = 0.9
+	mat.roughness = 0.92
 	cliff.material_override = mat
-	var xf := _frame_at(d, float(d.width) + 44.0, 26.0)
-	xf.basis = xf.basis.rotated(Vector3.UP, -PI * 0.38)
-	cliff.transform = xf
-	add_child(cliff)
+	cliff.position = Vector3(0.0, road_y + 18.0, 2.2)
+	holder.add_child(cliff)
 
 
 func _build_city_skyscrapers() -> void:
@@ -853,23 +1394,35 @@ func _build_city_skyscrapers() -> void:
 	mat_b.emission_energy_multiplier = 0.85
 	var bm := BoxMesh.new()
 	bm.size = Vector3(24.0, 72.0, 24.0)
-	var count := 42
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = bm
-	mm.instance_count = count
-	for i in count:
-		var s := float(i) / float(count) * track.length
+	var xfs: Array[Transform3D] = []
+	for i in 72:
+		if xfs.size() >= 42:
+			break
+		var s := float(i) / 72.0 * track.length
 		var d := track.sample(s)
 		var side := 1.0 if (i % 2 == 0) else -1.0
 		if side == track.pit_side and track.pit_blend(s) > 0.05:
 			side = -side
-		var dist: float = float(d.width) + _rng.randf_range(26.0, 58.0)
-		var h_sc := _rng.randf_range(0.6, 1.9)
-		var p: Vector3 = (d.pos as Vector3) + (d.right as Vector3) * (side * dist) + Vector3(0, 36.0 * h_sc - 2.0, 0)
+		var sc_xz := _rng.randf_range(0.7, 1.35)
+		var max_r := 18.0 * sc_xz + 14.0
+		var dist: float = float(d.width) + max_r + _rng.randf_range(4.0, 36.0)
+		var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+		var p: Vector3 = (d.pos as Vector3) + r_flat * (side * dist)
+		if not _is_clear_of_track(Vector2(p.x, p.z), max_r):
+			continue
+		var h_sc := _rng.randf_range(0.65, 1.9)
+		p.y = -2.5 + 36.0 * h_sc
 		var b := Basis.from_euler(Vector3(0, _rng.randf_range(0, TAU), 0)).scaled(
-			Vector3(_rng.randf_range(0.7, 1.4), h_sc, _rng.randf_range(0.7, 1.4)))
-		mm.set_instance_transform(i, Transform3D(b, p))
+			Vector3(sc_xz, h_sc, sc_xz))
+		xfs.append(Transform3D(b, p))
+	if xfs.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = bm
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = mat_b
@@ -897,7 +1450,9 @@ func _build_searchlights() -> void:
 	for i in 6:
 		var d := track.sample(float(i) / 6.0 * track.length)
 		var pivot := Node3D.new()
-		pivot.position = d.pos + d.right * (d.width + 32.0)
+		var p: Vector3 = (d.pos as Vector3) + Vector3(d.right.x, 0.0, d.right.z).normalized() * (float(d.width) + 32.0)
+		p.y = -0.5
+		pivot.position = p
 		var beam := MeshInstance3D.new()
 		beam.mesh = cm
 		beam.material_override = mat
@@ -906,25 +1461,6 @@ func _build_searchlights() -> void:
 		pivot.set_meta("phase", float(i) * 1.1)
 		add_child(pivot)
 		searchlights.append(pivot)
-
-
-func _build_blimp() -> void:
-	blimp = Node3D.new()
-	var hull := MeshInstance3D.new()
-	var sp := SphereMesh.new()
-	sp.radius = 10.0
-	sp.height = 20.0
-	hull.mesh = sp
-	hull.scale = Vector3(1.0, 0.75, 2.8)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.95, 0.96, 1.0)
-	mat.emission_enabled = true
-	mat.emission = Color(0.15, 0.45, 0.95)
-	mat.emission_energy_multiplier = 0.35
-	hull.material_override = mat
-	blimp.add_child(hull)
-	blimp.position = Vector3(-180.0, 120.0, 0.0)
-	add_child(blimp)
 
 
 func _frame_at(d: Dictionary, lat: float, height: float) -> Transform3D:
@@ -954,10 +1490,33 @@ func spawn_firework(around: Vector3, silent := false) -> void:
 	})
 
 
-func update_scenery(delta: float, cam_pos: Vector3, celebrate := false) -> void:
+func update_scenery(delta: float, cam_pos: Vector3, celebrate := false, pit_urgency := 0) -> void:
 	_time += delta
 	if sky_cylinder:
-		sky_cylinder.global_position = Vector3(cam_pos.x, cam_pos.y + 85.0, cam_pos.z)
+		sky_cylinder.global_position = cam_pos
+
+	# Dynamic pit stop entry beacons & glowing road arrows scaled by condition/fuel urgency
+	var b_col := Color("ffd818")
+	var b_energy := 0.6
+	if pit_urgency == 1:
+		var p1 := 0.5 + 0.5 * sin(_time * TAU * 2.8)
+		b_col = Color("ffd818")
+		b_energy = lerpf(1.0, 2.8, p1)
+	elif pit_urgency == 2:
+		var p2 := 0.5 + 0.5 * sin(_time * TAU * 5.5)
+		b_col = Color("ff6a08")
+		b_energy = lerpf(1.2, 4.0, p2)
+	elif pit_urgency >= 3:
+		var strobe := fmod(_time * 9.5, 1.0) < 0.5
+		b_col = Color("ff1818") if strobe else Color("ffffff")
+		b_energy = 5.5 if strobe else 1.5
+	for lm in _pit_beacon_mats:
+		lm.albedo_color = b_col
+		lm.emission = b_col
+		lm.emission_energy_multiplier = b_energy
+	if _pit_arrow_mat:
+		_pit_arrow_mat.emission = b_col
+		_pit_arrow_mat.emission_energy_multiplier = 0.45 if pit_urgency == 0 else b_energy * 0.42
 
 	# Lively crowd animation (bouncing cheer + camera flashes)
 	for cm in crowd_mats:
@@ -973,11 +1532,6 @@ func update_scenery(delta: float, cam_pos: Vector3, celebrate := false) -> void:
 		sl.rotation.x = sin(_time * 0.65 + ph) * 0.45
 		sl.rotation.z = cos(_time * 0.5 + ph * 1.3) * 0.45
 
-	# Blimp circling overhead
-	if blimp:
-		var a := _time * 0.055
-		blimp.position = Vector3(-180.0 + cos(a) * 210.0, 120.0 + sin(_time * 0.4) * 5.0, sin(a) * 260.0)
-		blimp.rotation.y = -a
 
 	# Fireworks!
 	if track.def.fireworks or celebrate:

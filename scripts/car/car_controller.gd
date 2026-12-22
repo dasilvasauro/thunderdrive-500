@@ -49,6 +49,9 @@ var in_pit := false
 var pit_state := 0      # 0=none, 1=approaching box, 2=servicing, 3=exiting
 var pit_timer := 0.0
 var draft_level := 0.0  # 0..1 slipstream boost
+var drift_dir := 0.0    # -1 left drift, +1 right drift, 0 grip
+var drift_time := 0.0
+var drift_boost_t := 0.0
 var on_curb := false
 var on_offroad := false
 var scraping_wall := false
@@ -73,8 +76,12 @@ var _snd_offroad: AudioStreamPlayer
 var _snd_draft: AudioStreamPlayer
 
 
+func is_drifting() -> bool:
+	return drift_dir != 0.0 and absf(drift_angle) > 0.14
+
+
 func setup(baked: TrackData.BakedTrack, p_car_idx: int, p_livery: Dictionary,
-		p_is_player: bool, p_driver_name: String, p_rival: Dictionary = {}) -> void:
+		p_is_player: bool, p_driver_name: String, p_rival: Dictionary = {}, p_grid_frac := -1.0) -> void:
 	track = baked
 	car_index = p_car_idx
 	spec = CarsData.CARS[clampi(p_car_idx, 0, CarsData.CARS.size() - 1)]
@@ -95,8 +102,17 @@ func setup(baked: TrackData.BakedTrack, p_car_idx: int, p_livery: Dictionary,
 			_ai_skill = base_pace * float(rival_data.skill)
 			_ai_aggr = clampf(float(rival_data.aggr) * CarsData.DIFF_AGGR[diff], 0.25, 1.0)
 		else:
-			_ai_skill = base_pace * randf_range(0.84, 0.995)
-			_ai_aggr = randf_range(0.15, 0.55) * CarsData.DIFF_AGGR[diff]
+			# Overlapping 3-tier competitive grid so regular AI cars mix right in with Rivals!
+			var tier_roll := p_grid_frac if p_grid_frac >= 0.0 else randf()
+			var raw_skill := 0.96
+			if tier_roll < 0.28:
+				raw_skill = randf_range(0.985, 1.032)
+			elif tier_roll < 0.74:
+				raw_skill = randf_range(0.940, 0.992)
+			else:
+				raw_skill = randf_range(0.895, 0.948)
+			_ai_skill = base_pace * raw_skill
+			_ai_aggr = randf_range(0.22, 0.62) * CarsData.DIFF_AGGR[diff]
 		_ai_lane = randf_range(-0.65, 0.65)
 		_ai_lane_timer = randf_range(1.5, 5.0)
 
@@ -161,8 +177,9 @@ func try_shift(dir: int) -> void:
 	if was_down:
 		Audio.sfx("backfire", -4.0, randf_range(0.9, 1.1))
 		# Daytona downshift drift kick!
-		if absf(_steer_smooth) > 0.25 and speed > 35.0:
-			drift_angle = clampf(drift_angle + signf(_steer_smooth) * 0.22, -0.58, 0.58)
+		if absf(_steer_smooth) > 0.18 and speed > 30.0:
+			drift_dir = signf(_steer_smooth)
+			drift_angle = clampf(drift_dir * 0.34, -0.62, 0.62)
 	Haptics.shift()
 	shifted.emit(gear)
 
@@ -179,6 +196,8 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 		backfire_t -= delta
 	if _taunt_cd > 0.0:
 		_taunt_cd -= delta
+	if drift_boost_t > 0.0:
+		drift_boost_t -= delta
 
 	var sample := track.sample(s)
 	var hw: float = sample.width
@@ -193,6 +212,8 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 			target_lat = move_toward(lat, 0.0, delta * 4.0)
 		heading = lerpf(heading, 0.0, delta * 6.0)
 		drift_angle = lerpf(drift_angle, 0.0, delta * 8.0)
+		drift_dir = 0.0
+		drift_time = 0.0
 		_advance_s(speed * delta)
 		lat = target_lat
 		rpm = clampf(speed / 90.0 + 0.2, 0.25, 0.85)
@@ -226,7 +247,7 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 		brake = ai.y
 		steer_in = ai.z
 
-	_steer_smooth = lerpf(_steer_smooth, steer_in, clampf(delta * 12.0, 0.0, 1.0))
+	_steer_smooth = lerpf(_steer_smooth, steer_in, clampf(delta * 14.0, 0.0, 1.0))
 
 	# 4. Slipstream / drafting calculation
 	var target_draft := 0.0
@@ -244,7 +265,7 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 	draft_level = lerpf(draft_level, target_draft, clampf(delta * 4.0, 0.0, 1.0))
 
 	# 5. Longitudinal acceleration, gears & RPM
-	var max_v := top_speed_mps()
+	var max_v := top_speed_mps() + (5.5 if drift_boost_t > 0.0 else 0.0)
 	var g_max_v: float = max_v * GEAR_MAX[gear]
 	var g_min_v: float = max_v * GEAR_MIN[gear]
 
@@ -272,76 +293,103 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 	if not is_player:
 		accel_rate *= _ai_skill
 
-	var accel := throttle * accel_rate * torque
-	accel -= brake * 58.0
-	# Aerodynamic drag + slope gravity + offroad/drift drag
+	var accel := throttle * accel_rate * torque + (14.0 if drift_boost_t > 0.0 else 0.0)
+	accel -= brake * 52.0
+	# Aerodynamic drag + low drift drag (makes powersliding genuinely rewarding!)
 	var drag := (speed * speed) * 0.00145 + 1.8
 	if on_offroad:
 		drag += speed * 0.65
 	if absf(drift_angle) > 0.14:
-		drag += absf(drift_angle) * speed * 0.16
+		drag += absf(drift_angle) * speed * 0.045
 	speed = clampf(speed + (accel - drag) * delta, 0.0, max_v * 1.08)
 
 	rpm = clampf(0.22 + gear_prog * 0.78, 0.18, 1.04)
 
-	# 6. Arcade steering, banking, centrifugal force & Daytona power-slide drift!
-	var grip := float(spec.grip) * lerpf(0.76, 1.0, tire_health)
+	# 6. Player-driven Daytona arcade steering & controllable powerslide/drift!
+	var grip := float(spec.grip) * lerpf(0.78, 1.0, tire_health)
 	var handling := float(spec.handling)
-	var spd_ratio := clampf(speed / 85.0, 0.1, 1.15)
+	var spd_ratio := clampf(speed / 88.0, 0.0, 1.15)
+	var bank_sin := sin(sample.bank)
+	var bank_grip := 1.0 + absf(bank_sin) * 0.45
 
-	# Turn rate from player steering
-	var turn_rate := _steer_smooth * (1.85 * handling) * lerpf(0.95, 0.62, spd_ratio)
-	# Centrifugal push in corners, countered by track banking!
-	var bank_help := sin(sample.bank) * 0.58
-	var corner_load := curv * speed * 0.024
-	var slip_load := absf(corner_load) + absf(_steer_smooth) * spd_ratio * 0.65
+	# Direct player steering yaw rate
+	var steer_turn := _steer_smooth * (1.75 * handling) * lerpf(1.25, 0.78, spd_ratio)
 
-	# Enter/hold drift when braking+turning or cornering hard at high speed
-	var want_drift := (brake > 0.15 and absf(_steer_smooth) > 0.35 and speed > 32.0) or (slip_load > 1.08 * grip and speed > 45.0)
-	if want_drift:
-		var target_drift := clampf(_steer_smooth * 0.48, -0.58, 0.58)
-		drift_angle = lerpf(drift_angle, target_drift, clampf(delta * 5.5, 0.0, 1.0))
+	# Natural rotation of track frame along curves (zero force on straights!)
+	var track_rot := curv * speed * 0.86
+	if curv * bank_sin < 0.0:
+		# Properly banked corner naturally eases centrifugal outward swing
+		track_rot *= (1.0 - absf(bank_sin) * 0.35)
+
+	# Initiate / sustain authentic Daytona powerslide drift
+	var brake_drift := (brake > 0.12 and absf(_steer_smooth) > 0.20 and speed > 26.0)
+	var corner_drift := (absf(_steer_smooth) > 0.72 and absf(curv) > 0.0024 and speed > 44.0 * grip / bank_grip)
+	if drift_dir == 0.0:
+		if brake_drift or corner_drift:
+			drift_dir = signf(_steer_smooth)
+			drift_time = 0.0
 	else:
-		drift_angle = lerpf(drift_angle, 0.0, clampf(delta * 6.5, 0.0, 1.0))
+		drift_time += delta
+		var steer_into := _steer_smooth * drift_dir
+		var target_slip := clampf((0.36 + steer_into * 0.24) * drift_dir, -0.64, 0.64)
+		drift_angle = lerpf(drift_angle, target_slip, clampf(delta * 5.2, 0.0, 1.0))
+		steer_turn += drift_dir * (0.48 + maxf(0.0, steer_into) * 0.32) * handling
+		# Exit cleanly on counter-steer past neutral, straightening on exit, or slowing down
+		var exit_counter := steer_into < -0.55
+		var exit_straight := (absf(_steer_smooth) < 0.12 and absf(curv) < 0.0018 and brake <= 0.12)
+		if exit_counter or exit_straight or speed < 22.0:
+			if drift_time > 0.55 and speed > 38.0 and is_player:
+				drift_boost_t = 0.65
+				Audio.sfx("overtake", -8.0, 1.25)
+				Haptics.pulse(35, 0.65, 2)
+			drift_dir = 0.0
+			drift_time = 0.0
 
-	heading += (turn_rate - curv * speed * 0.008) * delta
-	# Keep heading aligned with track tangent naturally (arcade stability)
-	heading = lerpf(heading, _steer_smooth * 0.24 - drift_angle * 0.35, clampf(delta * 5.0, 0.0, 1.0))
-	heading = clampf(heading, -0.68, 0.68)
+	if drift_dir == 0.0:
+		drift_angle = lerpf(drift_angle, 0.0, clampf(delta * 7.5, 0.0, 1.0))
 
-	# Lateral motion: heading + corner centrifugal drift - banking assist
-	var lat_vel := sin(heading) * speed * 0.92 - (curv * speed * speed * 0.011 - bank_help * speed * 0.14)
+	# Pure heading integration (no auto-driving snap!)
+	heading += (steer_turn - track_rot) * delta
+	if absf(_steer_smooth) < 0.08 and drift_dir == 0.0:
+		heading = lerpf(heading, 0.0, clampf(delta * 2.2, 0.0, 1.0))
+	heading = lerpf(heading, clampf(heading, -0.55, 0.55), clampf(delta * 1.6, 0.0, 1.0))
+	heading = clampf(heading, -0.82, 0.82)
+
+	# Honest lateral motion directly from car heading & speed
+	var lat_vel := sin(heading) * speed
 	lat += lat_vel * delta
 
-	# 7. Check pit lane entry (player only, when in pit zone and steering onto pit apron)
-	var pit_b := track.pit_blend(s)
-	if is_player and pit_b > 0.15 and pit_b < 0.95:
-		var pit_edge := track.pit_side * (hw - 0.5)
-		if (track.pit_side < 0.0 and lat < pit_edge) or (track.pit_side > 0.0 and lat > pit_edge):
+	# 7. Strict pit lane entry check (ONLY inside open entry mouth before dividing wall!)
+	var in_mouth := track.is_pit_entry_mouth(s)
+	if is_player and in_mouth:
+		if (lat * track.pit_side) > (hw + 0.85):
 			_enter_pit()
 			return
 
 	# 8. Curbs, off-road & SAFER wall boundaries
 	on_curb = absf(curv) > 0.0022 and absf(lat) > (hw - 1.2) and absf(lat) < (hw + 1.6)
-	on_offroad = absf(lat) > (hw + 0.8) and not on_curb
+	on_offroad = absf(lat) > (hw + 0.8) and not on_curb and not in_mouth
 	var wall_limit := hw + 1.35
 	scraping_wall = false
-	if absf(lat) > wall_limit:
+	var on_pit_side := (lat * track.pit_side) > 0.0
+	var active_limit := (absf(track.pit_lane_center(s)) + 4.5) if (is_player and in_mouth and on_pit_side) else wall_limit
+	if absf(lat) > active_limit:
 		var hit_side := signf(lat)
-		lat = hit_side * wall_limit
+		lat = hit_side * active_limit
 		var impact := clampf(absf(lat_vel) / 14.0, 0.1, 1.0)
-		speed *= (1.0 - impact * 0.18)
+		speed *= (1.0 - impact * 0.16)
 		heading *= 0.35
 		drift_angle *= 0.4
+		drift_dir = 0.0
 		scraping_wall = true
-		body_health = maxf(0.15, body_health - impact * 0.06)
+		body_health = maxf(0.15, body_health - impact * 0.05)
 		if is_player and impact > 0.25:
 			Audio.sfx("crash_light", -3.0, randf_range(0.9, 1.1))
 			Haptics.crash(impact * 0.65)
 
 	# Tire & fuel wear
 	var wear_mult := 1.0 if Game.mode == Game.Mode.ENDURANCE else 0.55
-	var wear_rate := (0.0012 + absf(drift_angle) * 0.014 + (0.004 if on_curb else 0.0)) * wear_mult
+	var wear_rate := (0.0012 + absf(drift_angle) * 0.011 + (0.0035 if on_curb else 0.0)) * wear_mult
 	tire_health = maxf(0.15, tire_health - wear_rate * delta)
 	if Game.mode == Game.Mode.ENDURANCE:
 		fuel = maxf(0.05, fuel - 0.0016 * delta)
@@ -350,8 +398,8 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 	_advance_s(cos(heading) * speed * delta)
 
 	# Visual update
-	var roll := clampf(-_steer_smooth * 0.075 - drift_angle * 0.14, -0.14, 0.14)
-	var pitch := clampf((brake * 0.055) - (throttle * 0.028), -0.05, 0.07)
+	var roll := clampf(-_steer_smooth * 0.08 - drift_angle * 0.16, -0.16, 0.16)
+	var pitch := clampf((brake * 0.055) - (throttle * 0.032), -0.055, 0.075)
 	_sync_transform(delta, _steer_smooth, brake > 0.15, 0.0, roll, pitch)
 
 	if is_player:
@@ -470,18 +518,20 @@ func _compute_ai(delta: float, sample: Dictionary, all_cars: Array[CarController
 			var pass_dir := -1.0 if other.lat > 0.0 else 1.0
 			desired_lat = clampf(other.lat + pass_dir * 3.8, -(hw - 2.0), hw - 2.0)
 
-	# Rubber-banding gently so races stay exciting & intense (classic arcade!)
+	# Gentle rubber-banding so races stay competitive without gluing rivals to P1-P6!
 	var pace_mult := _ai_skill
 	if player_car and not player_car.in_pit:
 		var gap := total_s - player_car.total_s
 		if is_rival:
-			if gap > 140.0:
-				pace_mult *= 0.94
-			elif gap < -90.0:
-				pace_mult *= 1.07
+			if gap > 160.0:
+				pace_mult *= 0.96
+			elif gap < -120.0:
+				pace_mult *= 1.03
 		else:
 			if gap > 220.0:
-				pace_mult *= 0.92
+				pace_mult *= 0.94
+			elif gap < -160.0:
+				pace_mult *= 1.02
 
 	# Look ahead for sharp corners to brake appropriately
 	var ahead := track.sample(s + 45.0)
@@ -496,7 +546,9 @@ func _compute_ai(delta: float, sample: Dictionary, all_cars: Array[CarController
 
 	var throttle := 1.0 if speed < target_spd else 0.2
 	var brake := clampf((speed - target_spd - 4.0) / 15.0, 0.0, 0.85)
-	var steer := clampf((desired_lat - lat) * 0.16, -1.0, 1.0)
+	# Smooth PD heading controller so AI holds racing lines cleanly without snaking
+	var desired_heading := clampf((desired_lat - lat) * 0.055, -0.45, 0.45)
+	var steer := clampf((desired_heading - heading) * 3.2 + sample.curv * speed * 0.45, -1.0, 1.0)
 	return Vector3(throttle, brake, steer)
 
 
@@ -504,11 +556,11 @@ func _sync_transform(delta: float, steer_v: float, braking: bool, lift_y: float,
 	var d := track.sample(s)
 	var world_pos: Vector3 = d.pos + d.right * lat + d.up * 0.04
 	var b := Basis(d.right, d.up, -d.fwd)
-	# Apply heading + visual drift slip angle around track up axis
-	var yaw := -(heading + drift_angle * 0.72)
+	# Apply heading + bold Daytona visual drift slip angle around track up axis
+	var yaw := -(heading + drift_angle * 0.92)
 	b = b.rotated(d.up, yaw)
 	global_transform = Transform3D(b, world_pos)
-	visual.update_visual(delta, speed, steer_v, braking, absf(drift_angle) * 2.0, roll, pitch, lift_y, backfire_t)
+	visual.update_visual(delta, speed, steer_v, braking, absf(drift_angle) * 2.1, roll, pitch, lift_y, backfire_t)
 
 
 func _update_player_audio_and_haptics(delta: float, brake: float, throttling: bool) -> void:

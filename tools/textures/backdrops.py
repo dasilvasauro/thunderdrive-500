@@ -195,21 +195,103 @@ def blimp(img, cx, cy, L=64, Hh=18):
     return img
 
 
+def detailed_clouds(img, seed, y0, y1, light_col, mid_col, shadow_col, coverage=0.46, amount=0.92):
+    """Domain-warped multi-octave billowing cumulus clouds with sunlit crests & cool undersides."""
+    y = yy()
+    x = xx()
+    # Gentle horizontal domain warp to break up regularity (tileable!)
+    wx = pnoise(H, W, (28.0, 56.0), seed) * 32.0 + pnoise(H, W, (10.0, 22.0), seed + 1) * 14.0
+    wy = pnoise(H, W, (18.0, 42.0), seed + 2) * 14.0
+    base_n = fbm(H, W, [(44, 110), (22, 54), (10, 24), (4.5, 9), (1.8, 3.2)], seed + 10,
+                 weights=[1.0, 0.62, 0.36, 0.22, 0.12])
+    # Sample warped height density via nearest-index wrap
+    yi = np.clip(np.round(y + wy).astype(int), 0, H - 1)
+    xi = np.round(x + wx).astype(int) % W
+    n = base_n[yi, xi]
+    # Vertical envelope (flat-ish soft base around y1, soaring wispy tops toward y0)
+    env_top = smoothstep(y0, y0 + (y1 - y0) * 0.42, y)
+    env_bot = 1.0 - smoothstep(y1 - 28.0, y1 + 14.0, y)
+    field = n * env_top * env_bot
+    thresh = 1.0 - coverage
+    density = smoothstep(thresh - 0.12, thresh + 0.18, field)
+    # Crisp cauliflower edge erosion
+    detail = pnoise(H, W, (2.2, 3.6), seed + 30) * 0.08 + pnoise(H, W, (0.9, 1.4), seed + 31) * 0.04
+    density = smoothstep(0.08, 0.72, density + detail * smoothstep(0.05, 0.4, density))
+
+    # Directional sunlight shading: vertical sample shift + height gradient
+    up_sample = np.roll(field, -10, axis=0)
+    dn_sample = np.roll(field, 14, axis=0)
+    rim_top = np.clip((field - up_sample) * 3.8, 0.0, 1.0)
+    under_sh = np.clip((dn_sample - field) * 3.2, 0.0, 1.0)
+    vert_lit = 1.0 - smoothstep(y0 + 10.0, y1, y)
+    shade = np.clip(0.32 + 0.52 * vert_lit + 0.38 * rim_top - 0.36 * under_sh, 0.0, 1.0)
+    col = gradient_stops(shade, [(0.0, shadow_col), (0.48, mid_col), (0.82, light_col), (1.0, (255, 255, 255))])
+    return composite(img, col, density * amount)
+
+
+def cirrus_streaks(img, seed, y0, y1, color, amount=0.38):
+    """High-altitude delicate windswept wispy cirrus streaks."""
+    y = yy()
+    n1 = pnoise(H, W, (2.4, 92.0), seed)
+    n2 = pnoise(H, W, (1.2, 28.0), seed + 1)
+    warp = pnoise(H, W, (14.0, 120.0), seed + 2) * 18.0
+    xi = (np.round(xx() + warp).astype(int)) % W
+    wisp = (n1 * 0.65 + n2 * 0.35)[np.arange(H)[:, None], xi]
+    band = smoothstep(y0, y0 + 26, y) * (1.0 - smoothstep(y1 - 26, y1, y))
+    a = smoothstep(0.45, 1.85, wisp) * band * amount
+    return composite(img, color, a)
+
+
+def sun_corona(img, cx, cy, disc_r=22.0, col=(255, 246, 200), ray_col=(255, 232, 168), strength=1.0):
+    """Paint a crisp bright sun disc, soft atmospheric halo, and subtle diagonal crepuscular rays."""
+    y, x = yy(), xx()
+    dx = (x - cx + W * 0.5) % W - W * 0.5
+    dy = y - cy
+    dist = np.sqrt(dx * dx + dy * dy)
+    ang = np.arctan2(dy, dx)
+    top_fade = smoothstep(10.0, 68.0, y)
+    # Soft wide atmospheric scattering halo faded smoothly before zenith rows
+    halo_wide = np.exp(-((dist / 240.0) ** 1.7)) * 0.32 * strength * top_fade
+    halo_mid = np.exp(-((dist / 78.0) ** 1.6)) * 0.55 * strength * top_fade
+    rays = (0.5 + 0.5 * np.sin(ang * 14.0 + 0.4)) ** 3 * np.exp(-dist / 195.0) * 0.24 * strength * top_fade
+    rays += (0.5 + 0.5 * np.sin(ang * 9.0 - 1.1)) ** 4 * np.exp(-dist / 280.0) * 0.16 * strength * top_fade
+    img = img + np.asarray(ray_col) * (halo_wide + rays)[..., None]
+    img = lerp(img, col, np.clip(halo_mid, 0, 0.85))
+    disc = smoothstep(disc_r + 3.0, disc_r - 2.0, dist)
+    img = lerp(img, (255, 255, 245), disc)
+    return img
+
+
 def backdrop_day():
-    top = hexc("#2d6fd8")
-    img = sky([(0, top), (0.35, (78, 146, 228)), (0.7, (150, 198, 240)), (1, (210, 232, 248))])
-    img = stratus(img, 11, 300, 440, (240, 246, 252), 0.45)
-    img = cumulus_layer(img, 21, 10, (330, 400), (120, 260), np.array((150, 172, 205)), np.array((255, 255, 255)), 0.85, 0.45)
-    img = cumulus_layer(img, 22, 9, (190, 300), (180, 380), np.array((140, 162, 200)), np.array((255, 255, 255)))
-    img = blimp(img, 1290, 150)
+    top = hexc("#0d3b9e")
+    img = sky([
+        (0.00, top),
+        (0.18, hexc("#1a5ec8")),
+        (0.38, hexc("#3488e6")),
+        (0.60, hexc("#6ab8f8")),
+        (0.82, hexc("#a8dcff")),
+        (1.00, hexc("#ddf2ff")),
+    ], flat_rows=18)
+    # Subtle golden solar corona matching sun azimuth
+    img = sun_corona(img, 1550, 140, disc_r=20.0, col=(255, 250, 214), ray_col=(255, 236, 178), strength=0.95)
+    # Delicate high-altitude wispy cirrus streaks
+    img = cirrus_streaks(img, 14, 34, 185, (238, 248, 255), 0.34)
+    # Far sunlit cumulus deck
+    img = detailed_clouds(img, 24, 245, 425,
+                          (255, 255, 255), (218, 232, 248), (112, 144, 192),
+                          coverage=0.58, amount=0.78)
+    # Closer towering sculpted cumulus banks (no bubble spheres!)
+    img = detailed_clouds(img, 37, 130, 345,
+                          (255, 253, 246), (222, 234, 248), (78, 110, 162),
+                          coverage=0.48, amount=0.92)
     # far bluish hills
     pf = 452 + fbm1d(W, [90, 30, 8], 31) * 9
     m = profile_mask(pf)
-    far = gradient_stops(np.clip((yy() - 430) / 80, 0, 1), [(0, (128, 160, 170)), (1, (100, 140, 140))])
+    far = gradient_stops(np.clip((yy() - 430) / 80, 0, 1), [(0, (108, 148, 178)), (1, (82, 128, 142))])
     img = composite(img, far, m.astype(float))
-    # city
+    # city skyline
     img = city_skyline(img, 41, [(260, 820), (1480, 1720)], 482, 18, 92,
-                       np.array((112, 128, 160)), np.array((165, 182, 210)), np.array((185, 210, 235)), 0.35)
+                       np.array((102, 122, 160)), np.array((162, 184, 214)), np.array((185, 214, 240)), 0.32)
     # near green hills
     pn = 470 + fbm1d(W, [120, 40, 10], 51) * 10
     m = profile_mask(pn)
@@ -220,6 +302,8 @@ def backdrop_day():
     # treeline along a lower profile
     pt = 488 + fbm1d(W, [70, 20], 61) * 6
     img = tree_band(img, 62, pt, 3, 8, np.array((38, 92, 40)), np.array((120, 180, 80)))
+    top_blend = 1.0 - smoothstep(4.0, 34.0, yy())
+    img = lerp(img, top, top_blend)
     return img, top
 
 
@@ -311,9 +395,20 @@ def pine_band(img, seed, base, hmin, hmax, dark, mid, light, step=(5, 11)):
 
 
 def backdrop_canyon():
-    top = hexc("#3b78c4")
-    img = sky([(0, top), (0.4, (110, 160, 215)), (0.75, (225, 200, 170)), (1, (252, 214, 160))])
-    img = stratus(img, 71, 120, 300, (255, 238, 215), 0.35)
+    top = hexc("#164ca8")
+    img = sky([
+        (0.00, top),
+        (0.22, hexc("#2e74d4")),
+        (0.45, hexc("#68a8e8")),
+        (0.68, hexc("#c8d0dc")),
+        (0.84, hexc("#e6c4a0")),
+        (1.00, hexc("#f8c688")),
+    ], flat_rows=18)
+    img = sun_corona(img, 1480, 195, disc_r=22.0, col=(255, 240, 192), ray_col=(255, 210, 142), strength=1.05)
+    img = cirrus_streaks(img, 70, 32, 165, (255, 244, 224), 0.36)
+    img = detailed_clouds(img, 71, 140, 305,
+                          (255, 248, 232), (235, 218, 200), (138, 128, 146),
+                          coverage=0.42, amount=0.82)
     # distant snowy mountains (lit heightfield)
     y = yy()
     ridge = 318 + fbm1d(W, [140, 50, 18, 6], 72, [1, 0.6, 0.3, 0.1]) * 28
@@ -349,6 +444,8 @@ def backdrop_canyon():
     img = rock_layer(img, prof, side, 495, 80, pal, np.array((230, 170, 140)), 0.08, 11)
     # pine forest band
     img = pine_band(img, 81, 492, 22, 46, (22, 60, 38), (40, 92, 52), (90, 140, 70))
+    top_blend = 1.0 - smoothstep(4.0, 34.0, yy())
+    img = lerp(img, top, top_blend)
     return img, top
 
 
@@ -377,23 +474,15 @@ def backdrop_twilight():
     img = sky([(0, top), (0.2, (36, 30, 92)), (0.42, (98, 42, 128)), (0.6, (190, 60, 120)),
                (0.76, (240, 105, 80)), (0.9, (255, 165, 75)), (1, (255, 205, 120))], flat_rows=20)
     y, x = yy(), xx()
-    # sun glow (wraps)
-    sx = 760
-    dx = (x - sx + W / 2) % W - W / 2
+    # sun glow + radiant low horizon rays (wraps)
+    img = sun_corona(img, 760, 482, disc_r=26.0, col=(255, 238, 178), ray_col=(255, 152, 76), strength=0.9)
+    dx = (x - 760 + W / 2) % W - W / 2
     g = np.exp(-((dx / 380) ** 2 + ((y - 500) / 150) ** 2))
-    img = img + np.array([60, 35, 10]) * g[..., None]
-    g2 = np.exp(-((dx / 60) ** 2 + ((y - 488) / 30) ** 2))
-    img = lerp(img, (255, 235, 170), np.clip(g2 * 1.3, 0, 1))
-    # streaky clouds lit from below
-    n = pnoise(H, W, None, 91, aniso=(3, 70)) * 0.7 + pnoise(H, W, None, 92, aniso=(1.5, 20)) * 0.3
-    band = smoothstep(200, 250, y) * (1 - smoothstep(400, 440, y))
-    a = smoothstep(0.5, 1.6, n) * band
-    under = np.roll(n, -3, axis=0)
-    rim = np.clip((n - under) * 1.5, 0, 1)
-    cc = gradient_stops(np.clip((y - 200) / 240, 0, 1), [(0, (70, 30, 90)), (0.5, (120, 40, 100)), (1, (170, 60, 80))])
-    lit_amt = np.clip((1 - rim) * smoothstep(0.8, 2.2, n) * 0.7 * (0.4 + g), 0, 1)
-    cc = lerp(cc, (255, 150, 110), lit_amt)
-    img = composite(img, cc, a * 0.85)
+    # crisp wispy sunset clouds lit from below
+    img = cirrus_streaks(img, 90, 110, 260, (255, 175, 130), 0.34)
+    img = detailed_clouds(img, 91, 210, 420,
+                          (255, 176, 116), (178, 70, 108), (62, 26, 78),
+                          coverage=0.45, amount=0.84)
     # stars (avoid top flat rows)
     r = rng(93)
     for _ in range(420):
@@ -445,7 +534,8 @@ def backdrop_twilight():
     # bloom from lamps
     gl = ndimage.gaussian_filter(glow, 2, mode="wrap") * 3 + ndimage.gaussian_filter(glow, 7, mode="wrap") * 9
     img = img + np.array([255, 230, 170]) * np.clip(gl, 0, 1.5)[..., None] * 0.5
-    img[:20] = top
+    top_blend = 1.0 - smoothstep(4.0, 34.0, yy())
+    img = lerp(img, top, top_blend)
     return img, top
 
 
@@ -473,7 +563,8 @@ def backdrop_night():
     y = np.arange(H, dtype=np.float64)
     f = 1 - smoothstep(12, 150, y)
     img = lerp(img, top, f[:, None] * np.ones((1, W)))
-    img[:12] = top
+    top_blend = 1.0 - smoothstep(4.0, 34.0, yy())
+    img = lerp(img, top, top_blend)
     return img, top
 
 

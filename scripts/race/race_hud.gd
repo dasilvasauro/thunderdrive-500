@@ -30,9 +30,17 @@ var tire_health := 1.0
 var body_health := 1.0
 var fuel := 1.0
 var draft_level := 0.0
+var is_drifting := false
+var drift_boost := false
 var in_pit := false
 var pit_progress := 0.0
 var pit_hint := false
+var pit_urgency := 0 # 0=ok, 1=caution yellow, 2=warning orange, 3=critical red
+var pit_reason := ""
+var pit_dist_m := 999.0
+var pit_in_mouth := false
+var pit_marker_visible := false
+var pit_marker_pos := Vector2.ZERO
 var elim_warning := false
 
 var minimap_pts: PackedVector2Array
@@ -204,7 +212,11 @@ func _draw() -> void:
 	draw_rect(Rect2(gx - 11, 84, 22, 20), Color("ffd428"), false, 2.0)
 	_draw_centered(font, Vector2(gx, 99.5), str(gear), 14, Color("ffe228"), 3)
 
-	if draft_level > 0.25:
+	if drift_boost:
+		_draw_centered(font, Vector2(cx, 114.0), ">> DRIFT BOOST! <<", 11, Color("ffd824"), 3)
+	elif is_drifting:
+		_draw_centered(font, Vector2(cx, 114.0), ">> DRIFT! <<", 11, Color("ff8828"), 3)
+	elif draft_level > 0.25:
 		_draw_centered(font, Vector2(cx, 114.0), ">> SLIPSTREAM! <<", 10, Color("48f0ff"), 3)
 
 	# 4. Top-Right: Giant Daytona neon-green POSITION counter!
@@ -239,7 +251,7 @@ func _draw() -> void:
 			else:
 				draw_circle(p, 1.8, Color("48d4ff"))
 
-	# 6. Pit Stop Prompt / Progress Bar
+	# 6. Pit Stop Progress Bar & Multi-Tier Urgency Alerts!
 	if in_pit:
 		var bw := 220.0
 		var bx := cx - bw * 0.5
@@ -249,8 +261,57 @@ func _draw() -> void:
 		_draw_centered(font, Vector2(cx, by - 5), "PIT SERVICE!", 13, Color("ffe228"), 3)
 		draw_rect(Rect2(bx, by + 2, bw, 10), Color(0.18, 0.2, 0.26))
 		draw_rect(Rect2(bx, by + 2, bw * clampf(pit_progress, 0.0, 1.0), 10), Color("28ff58"))
-	elif pit_hint and fmod(_pulse_t, 0.5) < 0.3:
-		_draw_centered(font, Vector2(cx, sz.y * 0.36), "<< PIT LANE OPEN (LEFT) <<", 13, Color("ffe228"), 3)
+	elif pit_urgency >= 1:
+		var freq := 2.8 if pit_urgency == 1 else (5.5 if pit_urgency == 2 else 9.5)
+		var blink_on := fmod(_pulse_t * freq, 1.0) < 0.65
+		var urg_col := Color("ffd818") if pit_urgency == 1 else (Color("ff6a08") if pit_urgency == 2 else (Color("ff2020") if blink_on else Color("ffe868")))
+		var bg_col := Color(0.08, 0.07, 0.03, 0.88) if pit_urgency == 1 else (Color(0.14, 0.05, 0.02, 0.90) if pit_urgency == 2 else Color(0.22, 0.02, 0.02, 0.94))
+
+		# Persistent critical chip beneath TIRE/BODY condition bars even when far from the pit
+		if pit_urgency == 3 and blink_on:
+			var cr := Rect2(px + 6, 75, 104, 11)
+			draw_rect(cr, Color(0.32, 0.02, 0.02, 0.92))
+			draw_rect(cr, Color("ff2820"), false, 1.5)
+			_draw_centered(font, Vector2(px + 58, 84), "BOX CRÍTICO!", 8, Color("ffe848"), 2)
+
+		# 3D-Projected Floating Pit Entry Marker directly over the pit mouth
+		if pit_marker_visible:
+			var mp := Vector2(clampf(pit_marker_pos.x, 78.0, sz.x - 78.0), clampf(pit_marker_pos.y, 44.0, sz.y - 96.0))
+			var bob := sin(_pulse_t * freq * TAU) * 4.0
+			var box_r := Rect2(mp.x - 42, mp.y - 34 + bob, 84, 24)
+			draw_rect(box_r, bg_col)
+			draw_rect(box_r, urg_col, false, 2.5)
+			var m_txt := "ENTRE!" if pit_in_mouth else "BOX %dm" % int(round(pit_dist_m))
+			_draw_centered(font, Vector2(mp.x, mp.y - 17 + bob), m_txt, 11, urg_col, 3)
+			# Bold downward chevron triangle pointing straight at the exact pit lane entry!
+			var tri := PackedVector2Array([
+				Vector2(mp.x - 9, mp.y - 9 + bob),
+				Vector2(mp.x + 9, mp.y - 9 + bob),
+				Vector2(mp.x, mp.y + 4 + bob),
+			])
+			draw_colored_polygon(tri, Color(0.05, 0.05, 0.08, 0.9))
+			var tri_in := PackedVector2Array([
+				Vector2(mp.x - 6, mp.y - 8 + bob),
+				Vector2(mp.x + 6, mp.y - 8 + bob),
+				Vector2(mp.x, mp.y + 1 + bob),
+			])
+			draw_colored_polygon(tri_in, urg_col)
+
+		# Top-Center Urgent Arcade Pit Banner when approaching the pit window
+		var alert_range := 340.0 if pit_urgency == 1 else (480.0 if pit_urgency == 2 else 620.0)
+		if pit_in_mouth or pit_dist_m <= alert_range:
+			var bw2 := 248.0
+			var bx2 := cx - bw2 * 0.5
+			var by2 := 118.0
+			draw_rect(Rect2(bx2, by2, bw2, 36), bg_col)
+			draw_rect(Rect2(bx2, by2, bw2, 36), urg_col if blink_on else urg_col.darkened(0.35), false, 2.5)
+			var arrow_shift := fmod(_pulse_t * (5.0 + float(pit_urgency) * 3.0), 3.0)
+			var arrows := "<<<" if arrow_shift < 1.0 else ("<< " if arrow_shift < 2.0 else " <<")
+			_draw_outlined(font, Vector2(bx2 + 8, by2 + 17), arrows, 13, urg_col, 3)
+			var headline := "BOX RECOMENDADO" if pit_urgency == 1 else ("ENTRE NO BOX!" if pit_urgency == 2 else "BOX URGENTE!")
+			_draw_centered(font, Vector2(cx + 10, by2 + 16), headline, 12, urg_col, 3)
+			var d_str := "ENTRE AGORA!" if pit_in_mouth else "%dm" % int(round(pit_dist_m))
+			_draw_centered(font, Vector2(cx + 10, by2 + 30), "%s  •  %s" % [pit_reason, d_str], 9, Color.WHITE, 2)
 
 	# 7. Rival Taunt Popup (below CAM/II buttons)
 	if _rival_timer > 0.0:
@@ -397,6 +458,21 @@ func _make_steer_btn(txt: String, tag: String) -> Control:
 	p.add_child(l)
 	p.gui_input.connect(func(ev: InputEvent): _on_pedal_input(ev, tag))
 	return p
+
+
+func _input(ev: InputEvent) -> void:
+	if _active_touches.is_empty():
+		return
+	if ev is InputEventScreenTouch:
+		var st := ev as InputEventScreenTouch
+		if not st.pressed and _active_touches.has(st.index):
+			_active_touches.erase(st.index)
+			_recompute_touch_axes()
+	elif ev is InputEventMouseButton:
+		var mb := ev as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and not mb.pressed and _active_touches.has(-1):
+			_active_touches.erase(-1)
+			_recompute_touch_axes()
 
 
 func _on_pedal_input(ev: InputEvent, tag: String) -> void:

@@ -4,7 +4,7 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw
 from common import (
-    ROOT, rng, save, hexc, lerp, gradient_stops, banded_gradient,
+    ROOT, rng, save, hexc, lerp, smoothstep, gradient_stops, banded_gradient,
     upscale, font, text_size, text_mask, dilate_mask, paste_rgba, blur,
 )
 
@@ -608,87 +608,230 @@ def _gen_menu_bg():
 
 # ---------------------------------------------------------------- app icon
 def _gen_icon():
-    """512x512 RGBA bold arcade app icon at project root."""
+    """512x512 RGBA bold simple arcade app icon: A500 over waving racing checkered flag."""
     W = H = 512
-    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
+
+    # Diagonal waving checkered flag background (full-bleed for Android adaptive masks)
+    ang = math.radians(-22.0)
+    ca, sa = math.cos(ang), math.sin(ang)
+    rx = (xx - 256.0) * ca - (yy - 256.0) * sa
+    ry = (xx - 256.0) * sa + (yy - 256.0) * ca
+    wave_y = np.sin(rx / 58.0) * 14.0
+    wave_x = np.cos(ry / 64.0) * 5.0
+    sq = 58.0
+    chk = (np.floor((rx + wave_x) / sq) + np.floor((ry + wave_y) / sq)) % 2
+    # Subtle cloth sheen across wave crests
+    shade = 0.84 + 0.16 * np.cos(rx / 58.0)
+    c_white = np.array([246.0, 248.0, 252.0])
+    c_black = np.array([18.0, 20.0, 28.0])
+    bg = np.where(chk[..., None] == 0, c_white, c_black) * shade[..., None]
+
+    # Subtle vignette + crimson/gold diagonal racing ribbons near top & bottom edges
+    dist_c = np.sqrt(((xx - 256.0) / 310.0) ** 2 + ((yy - 256.0) / 310.0) ** 2)
+    bg *= (1.0 - 0.18 * np.clip(dist_c ** 1.8, 0, 1))[..., None]
+    rib_top = np.abs(ry + 185.0) < 16.0
+    rib_bot = np.abs(ry - 185.0) < 16.0
+    rib_gold_t = (np.abs(ry + 167.0) < 5.0) | (np.abs(ry + 203.0) < 5.0)
+    rib_gold_b = (np.abs(ry - 167.0) < 5.0) | (np.abs(ry - 203.0) < 5.0)
+    bg[rib_top | rib_bot] = hexc("#c81618")
+    bg[rib_gold_t | rib_gold_b] = hexc("#ffd424")
+
+    im = Image.fromarray(np.clip(bg, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+
+    # Giant centered "A500" safely inside adaptive icon safe zone (center ~340x340)
+    f_a500 = font("black_italic", 168)
+    w_a500 = _render_arcade_word("A500", f_a500, [
+        (0.00, hexc("#ffffff")),
+        (0.24, hexc("#fff090")),
+        (0.47, hexc("#ff9418")),
+        (0.51, hexc("#5a100c")),
+        (0.56, hexc("#fff078")),
+        (0.80, hexc("#f03814")),
+        (1.00, hexc("#ffd848")),
+    ], red_r=8, black_r=15, shadow_xy=(10, 12))
+    max_w = 340
+    if w_a500.width > max_w:
+        nh = int(round(w_a500.height * (max_w / w_a500.width)))
+        w_a500 = w_a500.resize((max_w, nh), Image.LANCZOS)
+    im = paste_rgba(im, w_a500, ((W - w_a500.width) // 2, (H - w_a500.height) // 2 + 4))
+
+    # Crisp thin gold/dark outer frame ring (subtle, keeps full-bleed inside adaptive crop)
     d = ImageDraw.Draw(im)
-
-    # Rounded square arcade badge with deep racing-blue-to-crimson gradient
-    yy, xx = np.mgrid[0:H, 0:W]
-    grad = gradient_stops(np.broadcast_to(np.linspace(0, 1, H)[:, None], (H, W)), [
-        (0.0, hexc("#143498")),
-        (0.55, hexc("#201864")),
-        (1.0, hexc("#981422")),
-    ])
-    bg_im = Image.fromarray(np.clip(grad, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
-
-    # Rounded mask
-    mask = Image.new("L", (W, H), 0)
-    ImageDraw.Draw(mask).rounded_rectangle([14, 14, W - 15, H - 15], radius=92, fill=255)
-    im.paste(bg_im, (0, 0), mask)
-
-    # Checkered racing flag diagonal band across upper half
-    chk = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    cd = ImageDraw.Draw(chk)
-    sq = 32
-    for cy in range(0, 256, sq):
-        for cx in range(0, W, sq):
-            if ((cx // sq) + (cy // sq)) % 2 == 0:
-                cd.rectangle([cx, cy, cx + sq - 1, cy + sq - 1], fill=(246, 248, 252, 225))
-            else:
-                cd.rectangle([cx, cy, cx + sq - 1, cy + sq - 1], fill=(20, 22, 30, 225))
-    # Clip checkered flag to top curved wave
-    flag_mask = Image.new("L", (W, H), 0)
-    fd = ImageDraw.Draw(flag_mask)
-    fd.polygon([(0, 0), (W, 0), (W, 178), (280, 148), (0, 210)], fill=255)
-    # Intersect with rounded icon mask
-    comb = Image.fromarray(np.minimum(np.asarray(mask), np.asarray(flag_mask)))
-    im.paste(chk, (0, 0), comb)
-
-    # Giant yellow lightning bolt behind car
-    d = ImageDraw.Draw(im)
-    bolt = [(306, 44), (178, 246), (266, 246), (174, 466), (376, 206), (284, 206)]
-    d.polygon(bolt, fill=(255, 224, 32, 255), outline=(14, 16, 24, 255), width=12)
-
-    # Stylized bold red/yellow stock racing car silhouette (front-3/4 arcade look)
-    # Shadow
-    d.ellipse([66, 294, 446, 366], fill=(10, 12, 20, 200))
-    # Tires
-    d.rounded_rectangle([84, 276, 152, 342], radius=14, fill=(22, 24, 30, 255), outline=(10, 12, 16, 255), width=6)
-    d.rounded_rectangle([360, 276, 428, 342], radius=14, fill=(22, 24, 30, 255), outline=(10, 12, 16, 255), width=6)
-    # Main wide body
-    d.polygon([
-        (68, 296), (92, 214), (420, 214), (444, 296), (424, 322), (88, 322),
-    ], fill=(230, 26, 30, 255), outline=(14, 16, 22, 255), width=10)
-    # Yellow racing hood/nose stripe
-    d.polygon([(192, 214), (320, 214), (344, 318), (168, 318)], fill=(255, 214, 24, 255))
-    # Cabin / roof
-    d.polygon([(126, 218), (164, 154), (348, 154), (386, 218)],
-              fill=(230, 26, 30, 255), outline=(14, 16, 22, 255), width=9)
-    # Windshield
-    d.polygon([(148, 212), (176, 166), (336, 166), (364, 212)], fill=(38, 66, 128, 255), outline=(14, 16, 22, 255), width=5)
-    d.polygon([(176, 208), (196, 170), (226, 170), (206, 208)], fill=(140, 232, 255, 220))
-    # Headlights
-    d.polygon([(92, 244), (156, 252), (148, 278), (84, 272)], fill=(255, 248, 180, 255), outline=(14, 16, 22, 255), width=5)
-    d.polygon([(420, 244), (356, 252), (364, 278), (428, 272)], fill=(255, 248, 180, 255), outline=(14, 16, 22, 255), width=5)
-    # Grill
-    d.rounded_rectangle([188, 268, 324, 302], radius=8, fill=(22, 24, 30, 255), outline=(255, 255, 255, 255), width=4)
-
-    # Bold "500" badge at bottom
-    f_500 = font("black_italic", 128)
-    w_500 = _render_arcade_word("500", f_500, [
-        (0.0, hexc("#ffffff")),
-        (0.4, hexc("#ffe858")),
-        (0.75, hexc("#ff9414")),
-        (1.0, hexc("#e82c10")),
-    ], red_r=5, black_r=9, shadow_xy=(6, 7))
-    im = paste_rgba(im, w_500, ((W - w_500.width) // 2, 324))
-
-    # Crisp gold/dark outer frame ring
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([14, 14, W - 15, H - 15], radius=92, outline=(255, 214, 36, 255), width=12)
-    d.rounded_rectangle([10, 10, W - 11, H - 11], radius=95, outline=(14, 16, 24, 255), width=6)
+    d.rectangle([0, 0, W - 1, H - 1], outline=(16, 18, 26, 255), width=12)
+    d.rectangle([10, 10, W - 11, H - 11], outline=(255, 214, 42, 255), width=6)
     return im
+
+
+# ---------------------------------------------------------------- "From the Woods" studio logos
+def _draw_pine_silhouette(d, cx, base_y, h, w, col, tiers=4):
+    """Smooth layered pine tree silhouette for the modern studio logo."""
+    tw = max(3, int(w * 0.14))
+    d.rectangle([cx - tw, base_y - int(h * 0.16), cx + tw, base_y + 12], fill=col)
+    for k in range(tiers):
+        t0 = k / float(tiers)
+        ty = base_y - h + k * (h * 0.72 / tiers)
+        th = h * (0.36 - t0 * 0.03)
+        hw = w * (0.28 + 0.72 * ((k + 1) / float(tiers))) * 0.52
+        d.polygon([(cx, ty), (cx + hw, ty + th), (cx - hw, ty + th)], fill=col)
+
+
+def _gen_from_the_woods_normal():
+    """1024x512 RGBA modern polished emblem logo for 'FROM THE WOODS' studio."""
+    W, H = 1024, 512
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    cx, cy, R = 280, 256, 188
+
+    # Outer gold crest ring drop shadow
+    sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse([cx - R - 10, cy - R - 6, cx + R + 14, cy + R + 18], fill=(0, 0, 0, 130))
+    im = Image.alpha_composite(im, sh)
+
+    # Sky disc inside circular crest
+    disc_mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(disc_mask).ellipse([cx - R, cy - R, cx + R, cy + R], fill=255)
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
+    sky_t = np.clip((yy - (cy - R)) / (2.0 * R), 0, 1)
+    sky = gradient_stops(sky_t, [
+        (0.00, hexc("#0a1c1a")),
+        (0.35, hexc("#143b30")),
+        (0.62, hexc("#286446")),
+        (0.78, hexc("#6c9c5e")),
+        (0.92, hexc("#e0a648")),
+        (1.00, hexc("#183424")),
+    ])
+    # Warm golden rising moon/dawn glow behind trees
+    md = np.sqrt((xx - cx) ** 2 + (yy - (cy - 18)) ** 2)
+    halo = np.exp(-((md / 118.0) ** 2)) * 0.55
+    sky += np.array([255.0, 212.0, 118.0]) * halo[..., None]
+    moon = smoothstep(66.0, 62.0, md)
+    sky = lerp(sky, np.array([255.0, 240.0, 186.0]), moon)
+    # Soft clouds across moon
+    sky_im = Image.fromarray(np.clip(sky, 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+    sd = ImageDraw.Draw(sky_im)
+    r = rng(5101)
+    for _ in range(26):
+        sx = int(r.integers(cx - R + 20, cx + R - 20))
+        sy = int(r.integers(cy - R + 20, cy - 30))
+        if (sx - cx) ** 2 + (sy - cy) ** 2 < (R - 22) ** 2 and (sx - cx) ** 2 + (sy - (cy - 18)) ** 2 > 76 ** 2:
+            rad = 2 if r.random() > 0.45 else 1
+            sd.ellipse([sx - rad, sy - rad, sx + rad, sy + rad], fill=(255, 248, 212, 235))
+
+    # 3 layered pine forest depth planes inside crest
+    for px, h, w in [(140, 150, 74), (200, 175, 86), (265, 130, 66), (345, 165, 80), (410, 145, 74)]:
+        _draw_pine_silhouette(sd, px, cy + 128, h, w, (24, 64, 48, 255), tiers=4)
+    for px, h, w in [(118, 178, 86), (178, 198, 94), (315, 190, 92), (382, 180, 88), (438, 160, 76)]:
+        _draw_pine_silhouette(sd, px, cy + 152, h, w, (13, 38, 28, 255), tiers=5)
+    # Crisp foreground valley framing the glowing moon gap
+    for px, h, w in [(116, 215, 110), (168, 158, 86), (392, 162, 86), (446, 220, 112), (242, 108, 62), (318, 112, 64)]:
+        _draw_pine_silhouette(sd, px, cy + 190, h, w, (6, 16, 12, 255), tiers=5)
+    # Dark rolling forest floor
+    sd.ellipse([cx - R - 20, cy + 116, cx + R + 20, cy + R + 60], fill=(6, 16, 12, 255))
+
+    im.paste(sky_im, (0, 0), disc_mask)
+
+    # Brushed double golden ring bezel
+    d = ImageDraw.Draw(im)
+    d.ellipse([cx - R - 4, cy - R - 4, cx + R + 4, cy + R + 4], outline=(24, 20, 14, 255), width=18)
+    d.ellipse([cx - R, cy - R, cx + R, cy + R], outline=(238, 192, 92, 255), width=10)
+    d.ellipse([cx - R + 11, cy - R + 11, cx + R - 11, cy + R - 11], outline=(112, 84, 34, 255), width=3)
+
+    # Studio wordmark on right side of crest
+    f_top = font("serif_bold", 42)
+    f_big = font("spartan", 88)
+    f_sub = font("condensed", 34)
+    gold_grad = [
+        (0.0, hexc("#fff7cc")),
+        (0.42, hexc("#f6cb64")),
+        (0.75, hexc("#c88a2c")),
+        (1.0, hexc("#f2c868")),
+    ]
+    w1 = _render_arcade_word("FROM THE", f_top, [(0.0, hexc("#e8f2e8")), (1.0, hexc("#9ec8a6"))],
+                             red_r=2, black_r=5, shadow_xy=(4, 5))
+    w2 = _render_arcade_word("WOODS", f_big, gold_grad, red_r=4, black_r=8, shadow_xy=(6, 7))
+    w3 = _render_arcade_word("GAMES  STUDIO", f_sub, [(0.0, hexc("#e8f6ec")), (1.0, hexc("#7eb68c"))],
+                             red_r=1, black_r=4, shadow_xy=(3, 4))
+    im = paste_rgba(im, w1, (510, 134))
+    im = paste_rgba(im, w2, (504, 186))
+    # Subtle gold divider rule
+    d = ImageDraw.Draw(im)
+    d.rectangle([514, 294, 932, 300], fill=(238, 192, 92, 255), outline=(14, 18, 16, 255), width=1)
+    im = paste_rgba(im, w3, (518, 314))
+    return im
+
+
+def _gen_from_the_woods_16bit():
+    """480x240 RGBA authentic 16-bit pixel-art studio boot logo (drawn at 240x120, 2x nearest)."""
+    W, H = 240, 120
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float64)
+    # Rounded wooden/gold pixel banner crest
+    mask_im = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask_im).rounded_rectangle([14, 8, W - 14, H - 8], radius=14, fill=255)
+    mask = np.asarray(mask_im) > 128
+
+    sky_t = np.clip((yy - 8.0) / 104.0, 0, 1)
+    sky = banded_gradient(sky_t, [
+        (0.00, hexc("#0a0e28")),
+        (0.28, hexc("#182c58")),
+        (0.55, hexc("#2a5448")),
+        (0.76, hexc("#b86e34")),
+        (0.92, hexc("#ffd064")),
+        (1.00, hexc("#142818")),
+    ], bands=10, h=H, w=W, n=4)
+    # Chunky 16-bit pixel moon
+    md = np.sqrt((xx - 120.0) ** 2 + (yy - 38.0) ** 2)
+    sky[md <= 19.0] = hexc("#fff29c")
+    sky[(md > 19.0) & (md <= 23.0)] = hexc("#ffd464")
+    im = Image.fromarray(np.clip(sky, 0, 255).astype(np.uint8), "RGB")
+    d = ImageDraw.Draw(im)
+
+    # Pixel stars & fireflies
+    r = rng(5202)
+    for _ in range(18):
+        sx, sy = int(r.integers(22, W - 22)), int(r.integers(14, 48))
+        if (sx - 120) ** 2 + (sy - 38) ** 2 > 26 ** 2:
+            d.point((sx, sy), fill=(255, 252, 224))
+
+    # Crisp chunky 16-bit pine trees (left & right framing)
+    for tx, th, col in [(36, 52, (16, 48, 34)), (60, 44, (22, 62, 40)), (180, 46, (22, 62, 40)), (206, 56, (16, 48, 34))]:
+        for k in range(3):
+            ty = 96 - th + k * int(th * 0.24)
+            hw = 7 + k * 5
+            d.polygon([(tx, ty), (tx + hw, ty + 16), (tx - hw, ty + 16)], fill=col)
+    for tx, th in [(26, 62), (48, 36), (192, 38), (214, 62)]:
+        for k in range(4):
+            ty = 104 - th + k * int(th * 0.22)
+            hw = 6 + k * 5
+            d.polygon([(tx, ty), (tx + hw, ty + 15), (tx - hw, ty + 15)], fill=(8, 22, 16))
+    # Forest floor band
+    d.rectangle([14, 92, W - 14, H - 8], fill=(8, 20, 14))
+    # Golden firefly dots
+    for fx, fy in [(66, 82), (82, 74), (156, 78), (174, 86), (122, 86)]:
+        d.rectangle([fx, fy, fx + 1, fy + 1], fill=(255, 232, 92))
+
+    rgba = np.zeros((H, W, 4), dtype=np.uint8)
+    rgba[..., :3] = np.asarray(im)
+    rgba[..., 3] = np.where(mask, 255, 0)
+    out = Image.fromarray(rgba, "RGBA")
+    od = ImageDraw.Draw(out)
+    # Chunky 16-bit metallic gold frame + corner bolts
+    od.rounded_rectangle([14, 8, W - 14, H - 8], radius=14, outline=(12, 14, 20, 255), width=5)
+    od.rounded_rectangle([16, 10, W - 16, H - 10], radius=12, outline=(250, 206, 68, 255), width=3)
+
+    # Pixel-font words centered inside crest
+    f_px = font("pixel", 11)
+    f_sm = font("pixel", 8)
+    w_top = _render_arcade_word("FROM THE", f_sm, [(0.0, hexc("#e6ffea")), (1.0, hexc("#68d884"))],
+                                red_r=1, black_r=2, shadow_xy=(2, 2))
+    w_mid = _render_arcade_word("WOODS", font("pixel", 22), [
+        (0.0, hexc("#ffffff")), (0.5, hexc("#ffe458")), (1.0, hexc("#ff8814"))
+    ], red_r=2, black_r=3, shadow_xy=(3, 3))
+    w_bot = _render_arcade_word("PRESENTS", f_px, [(0.0, hexc("#fff2cc")), (1.0, hexc("#ffbe3c"))],
+                                red_r=1, black_r=2, shadow_xy=(2, 2))
+    out = paste_rgba(out, w_top, ((W - w_top.width) // 2, 30))
+    out = paste_rgba(out, w_mid, ((W - w_mid.width) // 2, 46))
+    out = paste_rgba(out, w_bot, ((W - w_bot.width) // 2, 82))
+    return upscale(out, 2)
 
 
 def _gen_pedal_gas(pressed=False):
@@ -842,6 +985,8 @@ def run():
     save(_gen_pedal_brake(False), "pedal_brake.png", "RGBA")
     save(_gen_pedal_brake(True), "pedal_brake_pressed.png", "RGBA")
     save(_gen_wheel_icon(), "wheel_icon.png", "RGBA")
+    save(_gen_from_the_woods_normal(), "from_the_woods_logo.png", "RGBA")
+    save(_gen_from_the_woods_16bit(), "from_the_woods_16bit.png", "RGBA")
 
     # App icon lives at project root (/home/antigravity/thunderdrive-500/icon.png)
     icon_img = _gen_icon().convert("RGBA")

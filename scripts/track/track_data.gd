@@ -12,7 +12,7 @@ const TRACKS := [
 		"theme": "day",
 		"music": "music_race1",
 		"backdrop": "backdrop_day.png",
-		"sky_top": Color("2d6fd8"),
+		"sky_top": Color("0d3b9e"),
 		"sky_horizon": Color("9ad4ff"),
 		"sun_color": Color("fff4d6"),
 		"sun_energy": 1.35,
@@ -59,7 +59,7 @@ const TRACKS := [
 		"theme": "canyon",
 		"music": "music_race2",
 		"backdrop": "backdrop_canyon.png",
-		"sky_top": Color("3b78c4"),
+		"sky_top": Color("164ca8"),
 		"sky_horizon": Color("f6c28b"),
 		"sun_color": Color("ffd79c"),
 		"sun_energy": 1.35,
@@ -234,29 +234,54 @@ class BakedTrack:
 		var d := sample(s)
 		return (d.pos as Vector3) + (d.right as Vector3) * lat + (d.up as Vector3) * height
 
+	func pit_total_len() -> float:
+		if pit_start > pit_end:
+			return (length - pit_start) + pit_end
+		return pit_end - pit_start
+
+	func pit_dist_in(s: float) -> float:
+		var ws := wrap_s(s)
+		if pit_start > pit_end:
+			if ws >= pit_start:
+				return ws - pit_start
+			elif ws <= pit_end:
+				return (length - pit_start) + ws
+			return -1.0
+		if ws < pit_start or ws > pit_end:
+			return -1.0
+		return ws - pit_start
+
+	func pit_entry_len() -> float:
+		return minf(72.0, pit_total_len() * 0.24)
+
+	func pit_exit_len() -> float:
+		return minf(72.0, pit_total_len() * 0.24)
+
+	func is_pit_entry_mouth(s: float) -> bool:
+		var d := pit_dist_in(s)
+		return d >= 4.0 and d <= pit_entry_len()
+
+	func pit_approach_dist(s: float) -> float:
+		var ws := wrap_s(s)
+		var d := pit_start - ws
+		if d < -length * 0.5:
+			d += length
+		elif d > length * 0.5:
+			d -= length
+		return d
+
 	## Returns 0..1 blending factor for pit lane visibility/existence at s.
 	func pit_blend(s: float) -> float:
-		var ws := wrap_s(s)
-		var dist_in := 0.0
-		var total_len := 0.0
-		if pit_start > pit_end:
-			total_len = (length - pit_start) + pit_end
-			if ws >= pit_start:
-				dist_in = ws - pit_start
-			elif ws <= pit_end:
-				dist_in = (length - pit_start) + ws
-			else:
-				return 0.0
-		else:
-			total_len = pit_end - pit_start
-			if ws < pit_start or ws > pit_end:
-				return 0.0
-			dist_in = ws - pit_start
-		var ramp := minf(65.0, total_len * 0.22)
-		if dist_in < ramp:
-			return smoothstep(0.0, ramp, dist_in)
-		if dist_in > total_len - ramp:
-			return smoothstep(total_len, total_len - ramp, dist_in)
+		var dist_in := pit_dist_in(s)
+		if dist_in < 0.0:
+			return 0.0
+		var total_len := pit_total_len()
+		var ent := pit_entry_len()
+		var ext := pit_exit_len()
+		if dist_in < ent:
+			return smoothstep(0.0, ent, dist_in)
+		if dist_in > total_len - ext:
+			return smoothstep(total_len, total_len - ext, dist_in)
 		return 1.0
 
 	func is_in_pit_zone(s: float) -> bool:
@@ -372,6 +397,25 @@ static func bake(index: int, step := 4.0) -> BakedTrack:
 		bt.bank[i] = deg_to_rad(lerpf(raw_b[r_idx], raw_b[i1], k))
 		bt.width[i] = lerpf(raw_w[r_idx], raw_w[i1], k)
 
+	# Elevate centerline wherever track is banked so the inner road edge AND pit lane stay above ground
+	var extra_y: Array[float] = []
+	extra_y.resize(count)
+	for i in count:
+		extra_y[i] = sin(absf(bt.bank[i])) * (bt.width[i] + 14.5) + 0.65
+	for _pass in 3:
+		var sm: Array[float] = []
+		sm.resize(count)
+		for i in count:
+			var a := extra_y[(i - 1 + count) % count]
+			var b := extra_y[i]
+			var c := extra_y[(i + 1) % count]
+			sm[i] = maxf(b, (a + b * 2.0 + c) * 0.25)
+		extra_y = sm
+	for i in count:
+		var p := bt.pos[i]
+		p.y += extra_y[i]
+		bt.pos[i] = p
+
 	# Compute tangent frames and signed horizontal curvature.
 	for i in count:
 		var prev := bt.pos[(i - 1 + count) % count]
@@ -380,9 +424,9 @@ static func bake(index: int, step := 4.0) -> BakedTrack:
 		var r := f.cross(Vector3.UP).normalized()
 		var u := r.cross(f).normalized()
 		# Apply banking rotation around forward axis.
-		# Positive bank tilts the outer side up (for left turns, right side goes up -> rotate around f by -bank).
+		# Positive bank tilts the outer (+r) side UP on left turns -> rotate around f by -bank.
 		var b_rad := bt.bank[i]
-		r = r.rotated(f, b_rad).normalized()
+		r = r.rotated(f, -b_rad).normalized()
 		u = r.cross(f).normalized()
 		bt.fwd[i] = f
 		bt.right[i] = r

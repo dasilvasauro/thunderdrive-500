@@ -35,22 +35,22 @@ const PLAYER_LIVERIES := [
 
 const RIVALS := [
 	{"name": "ROCKET RICO", "full": "RICO VALENTE", "car": 0, "liv": [0, 1, 5, 7, 7, 4, 0],
-	 "skill": 1.035, "aggr": 0.95, "portrait": 0,
+	 "skill": 1.005, "aggr": 0.95, "portrait": 0,
 	 "taunts": ["SEE YA, ROOKIE!", "TOO SLOW, AMIGO!", "EAT MY DUST!", "THIS TRACK IS MINE!"]},
-	{"name": "MAD DOG KRUGER", "full": "MAX KRUGER", "car": 0, "liv": [6, 4, 1, 7, 66, 15, 12],
-	 "skill": 1.02, "aggr": 1.0, "portrait": 1,
+	{"name": "MAD DOG KRUGER", "full": "MAX KRUGER", "car": 2, "liv": [6, 4, 1, 7, 66, 15, 12],
+	 "skill": 0.975, "aggr": 1.0, "portrait": 1,
 	 "taunts": ["OUTTA MY WAY!", "I'LL PUT YOU IN THE WALL!", "BUMP AND RUN, BABY!", "GRRRAAAH!"]},
-	{"name": "SAKURA HAYASHI", "full": "SAKURA HAYASHI", "car": 0, "liv": [5, 9, 7, 7, 3, 13, 9],
-	 "skill": 1.04, "aggr": 0.6, "portrait": 2,
+	{"name": "SAKURA HAYASHI", "full": "SAKURA HAYASHI", "car": 3, "liv": [5, 9, 7, 7, 3, 13, 9],
+	 "skill": 1.020, "aggr": 0.65, "portrait": 2,
 	 "taunts": ["PRECISION BEATS POWER.", "CATCH ME IF YOU CAN.", "NICE TRY.", "TOO PREDICTABLE."]},
-	{"name": "DUKE BRANNIGAN", "full": "DUKE BRANNIGAN", "car": 0, "liv": [2, 1, 5, 1, 12, 2, 6],
-	 "skill": 1.025, "aggr": 0.75, "portrait": 3,
+	{"name": "DUKE BRANNIGAN", "full": "DUKE BRANNIGAN", "car": 2, "liv": [2, 1, 5, 1, 12, 2, 6],
+	 "skill": 0.990, "aggr": 0.78, "portrait": 3,
 	 "taunts": ["YEEHAW! DRAFT THIS!", "BACK OF THE LINE, KID!", "HOLD ON TO YER HAT!", "SLIPSTREAM KING!"]},
-	{"name": "ICE NOVAK", "full": "VIKTOR NOVAK", "car": 0, "liv": [13, 8, 5, 7, 99, 7, 14],
-	 "skill": 1.045, "aggr": 0.85, "portrait": 4,
+	{"name": "ICE NOVAK", "full": "VIKTOR NOVAK", "car": 1, "liv": [13, 8, 5, 7, 99, 7, 14],
+	 "skill": 1.035, "aggr": 0.85, "portrait": 4,
 	 "taunts": ["COLD AS ICE.", "YOU BRAKE TOO EARLY.", "NOTHING PERSONAL.", "...PATHETIC."]},
-	{"name": "LUCKY JOE", "full": "JOE McCALL", "car": 0, "liv": [3, 14, 1, 3, 8, 11, 3],
-	 "skill": 1.02, "aggr": 0.8, "portrait": 5,
+	{"name": "LUCKY JOE", "full": "JOE McCALL", "car": 3, "liv": [3, 14, 1, 3, 8, 11, 3],
+	 "skill": 0.955, "aggr": 0.80, "portrait": 5,
 	 "taunts": ["LUCK'S ON MY SIDE!", "WOOHOO! HERE I COME!", "FOUR LEAF POWER!", "HA! GOTCHA!"]},
 ]
 
@@ -62,7 +62,7 @@ const DRIVER_NAMES := [
 	"S.HAYES", "M.QUINN", "P.ROCHA", "C.LOWE", "H.GRANT", "N.BOYD", "G.FOX", "A.WOLFE",
 ]
 
-const DIFF_PACE := [0.905, 0.955, 0.99, 1.02]
+const DIFF_PACE := [0.915, 0.960, 0.995, 1.025]
 const DIFF_AGGR := [0.35, 0.65, 0.9, 1.0]
 const DIFF_TIME := [1.3, 1.0, 0.9, 0.82]
 

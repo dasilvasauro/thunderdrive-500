@@ -1532,6 +1532,28 @@ def sfx_slipstream():
     return cfilt(y, butter('highpass', 120), peaking(950, 4, 1.5), butter('lowpass', 5500))
 
 
+def sfx_coin_in():
+    """Classic crisp arcade coin-drop twin-tone chime (B5 -> E6) + mechanical slot clink (~0.62s)."""
+    n = int(0.62 * SR)
+    y = np.zeros(n)
+    rng = np.random.default_rng(229)
+    # Mechanical coin slot metallic clink
+    cn = int(0.035 * SR)
+    ct = tvec(cn)
+    clink = lfilt(rng.standard_normal(cn), butter('bandpass', [2200, 7500])) * np.exp(-ct / 0.008) * 0.45
+    place(y, clink, 0)
+    # Iconic arcade B5 -> E6 bell chime
+    for t0, f, dur in [(0.04, 987.77, 0.22), (0.125, 1318.51, 0.48)]:
+        m = int(dur * SR)
+        tt = tvec(m)
+        env = (1 - np.exp(-tt / 0.0015)) * np.exp(-tt / (dur * 0.45))
+        s = (0.58 * np.sin(2 * np.pi * f * tt)
+             + 0.28 * np.sin(2 * np.pi * f * 2.0 * tt)
+             + 0.14 * osc_square(f, m, duty=0.5)) * env
+        place(y, s, int(t0 * SR))
+    return lfilt(np.tanh(1.15 * y), butter('highpass', 320), butter('lowpass', 10500))
+
+
 # (fn, stereo, loop, description)
 SFX_SPECS = {
     'engine_low':      (sfx_engine_low,      False, True,  'V8 low RPM rumble (pitch-shiftable)'),
@@ -1560,6 +1582,7 @@ SFX_SPECS = {
     'ui_back':         (sfx_ui_back,         False, False, 'UI cancel / back blip'),
     'ui_tick':         (sfx_ui_tick,         False, False, 'UI timer tick'),
     'ui_start':        (sfx_ui_start,        False, False, 'Press Start / coin-in fanfare'),
+    'coin_in':         (sfx_coin_in,         False, False, 'Arcade coin insert metallic chime'),
     'time_extend':     (sfx_time_extend,     False, False, 'Checkpoint time extended chime'),
     'lap':             (sfx_lap,             False, False, 'Lap completed chime'),
     'eliminated':      (sfx_eliminated,      False, False, 'Eliminated buzzer'),
@@ -1569,89 +1592,113 @@ SFX_SPECS = {
 
 
 # ---------------------------------------------------------------------------
-# Announcer voice lines (25 files, mono 44.1 kHz, -3 dBFS, espeak-ng)
+# Announcer voice lines (26 files, mono 44.1 kHz, -3 dBFS, edge-tts GuyNeural)
 # ---------------------------------------------------------------------------
 
 VO_LINES = {
-    'vo_title':         'ARIZONA five hundred!',
-    'vo_select_mode':   'Select game mode',
-    'vo_select_course': 'Select course',
-    'vo_select_car':    'Select your car',
-    'vo_select_trans':  'Select transmission',
-    'vo_automatic':     'Automatic',
-    'vo_manual':        'Manual',
+    'vo_title':         'Arizona Five Hundred! Yeah!',
+    'vo_coin':          'Credit accepted! Ready to race!',
+    'vo_select_mode':   'Select your mode!',
+    'vo_select_course': 'Select your course!',
+    'vo_select_car':    'Choose your car!',
+    'vo_select_trans':  'Select transmission!',
+    'vo_automatic':     'Automatic!',
+    'vo_manual':        'Manual transmission!',
     'vo_get_ready':     'Get ready!',
-    'vo_go':            'Green flag! Go go go!',
-    'vo_final_lap':     'Final lap!',
-    'vo_time_extended': 'Time extended!',
-    'vo_game_over':     'Game over',
-    'vo_time_over':     'Time over',
-    'vo_pit_in':        'Pit in!',
-    'vo_pit_out':       'Go go go!',
+    'vo_go':            'Green flag! Go, go, go!',
+    'vo_final_lap':     'Final lap! Give it everything!',
+    'vo_time_extended': 'Time extended! Keep pushing!',
+    'vo_game_over':     'Game over!',
+    'vo_time_over':     'Time over!',
+    'vo_pit_in':        'Box, box! Pit lane!',
+    'vo_pit_out':       'Go, go, go! Back on track!',
     'vo_eliminated':    'Eliminated!',
-    'vo_winner':        'Winner!',
-    'vo_new_record':    'New record!',
+    'vo_winner':        'Checkered flag! You are the champion!',
+    'vo_new_record':    'New track record! Incredible!',
     'vo_continue':      'Continue?',
-    'vo_checkered':     'Checkered flag!',
-    'vo_hurry':         'Hurry up!',
-    'vo_rolling':       'Rolling start!',
-    'vo_position_up':   'Nice pass!',
+    'vo_checkered':     'Checkered flag! Great race!',
+    'vo_hurry':         'Hurry up! Step on it!',
+    'vo_rolling':       'Gentlemen, start your engines! Rolling start!',
+    'vo_position_up':   'What a pass!',
     'vo_slipstream':    'Slipstream!',
-    'vo_rival':         'Rival approaching!',
+    'vo_rival':         'Watch out! Rival approaching!',
 }
 
 
 def render_vo(name, text):
-    """Synthesize deep hyped arcade announcer voice via espeak-ng + DSP chain."""
+    """Synthesize enthusiastic human-like arcade announcer voice via edge-tts + stadium PA DSP."""
     os.makedirs(TMP, exist_ok=True)
-    raw_wav = os.path.join(TMP, f'{name}_espeak.wav')
-    # Deep American male voice, energetic pacing
-    speed = '145' if name == 'vo_title' else '162'
-    pitch = '26' if name in ('vo_title', 'vo_game_over', 'vo_eliminated') else '32'
-    subprocess.run(
-        ['espeak-ng', '-v', 'en-us+m3', '-p', pitch, '-s', speed, '-a', '180', '-w', raw_wav, text],
-        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    raw_mp3 = os.path.join(TMP, f'{name}_tts.mp3')
+    raw_wav = os.path.join(TMP, f'{name}_tts.wav')
+
+    # Energetic American sports-announcer pacing & lifted pitch
+    rate = '+16%' if name in ('vo_go', 'vo_pit_out', 'vo_pit_in', 'vo_hurry') else '+12%'
+    pitch = '+6Hz' if name in ('vo_title', 'vo_go', 'vo_winner', 'vo_final_lap', 'vo_time_extended') else '+3Hz'
+    if name in ('vo_game_over', 'vo_eliminated', 'vo_time_over'):
+        rate, pitch = '+6%', '-2Hz'
+
+    ok = False
+    for voice_name in ('en-US-GuyNeural', 'en-US-AndrewNeural', 'en-US-ChristopherNeural'):
+        try:
+            subprocess.run(
+                ['edge-tts', '--voice', voice_name, f'--rate={rate}', f'--pitch={pitch}',
+                 '--volume=+10%', '--text', text, '--write-media', raw_mp3],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25,
+            )
+            if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 800:
+                subprocess.run(
+                    ['ffmpeg', '-y', '-loglevel', 'error', '-i', raw_mp3,
+                     '-ar', str(SR), '-ac', '1', raw_wav],
+                    check=True,
+                )
+                ok = True
+                break
+        except Exception:
+            continue
+
+    if not ok:
+        subprocess.run(
+            ['espeak-ng', '-v', 'en-us+m3', '-p', '52', '-s', '175', '-a', '190', '-w', raw_wav, text],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
     sr_in, data = wavfile.read(raw_wav)
     if data.ndim > 1:
         data = data.mean(axis=1)
     x = data.astype(np.float64) / (np.max(np.abs(data)) + 1e-9)
+    if sr_in != SR:
+        target_n = int(round(len(x) * (SR / float(sr_in))))
+        x = signal.resample(x, target_n)
 
-    # Slight pitch/formant drop (0.88x) for deeper arcade announcer baritone
-    # Resample from sr_in -> int(SR / 0.88), then play back at SR (effectively pitch-down ~2 semitones)
-    target_n = int(round(len(x) * (SR / float(sr_in)) / 0.88))
-    x = signal.resample_poly(x, target_n, len(x)) if target_n < 200000 else signal.resample(x, target_n)
-
-    # Trim leading/trailing silence before adding reverb tail
-    nz = np.flatnonzero(np.abs(x) > 0.015)
+    # Trim dead leading/trailing silence cleanly
+    nz = np.flatnonzero(np.abs(x) > 0.012)
     if len(nz):
-        s0 = max(0, nz[0] - int(0.02 * SR))
-        s1 = min(len(x), nz[-1] + int(0.06 * SR))
+        s0 = max(0, nz[0] - int(0.015 * SR))
+        s1 = min(len(x), nz[-1] + int(0.05 * SR))
         x = x[s0:s1]
 
-    # Pad 0.45s tail for stadium PA reverb
-    x = np.concatenate([x, np.zeros(int(0.45 * SR))])
+    # Add short tail for crisp stadium PA slapback
+    x = np.concatenate([x, np.zeros(int(0.32 * SR))])
 
-    # Broadcast / arcade PA EQ + warm overdrive + compression
-    x = lfilt(x, butter('highpass', 75), peaking(140, 6.5, 0.9), peaking(520, -2.5, 1.0),
-              peaking(2800, 5.5, 1.2), butter('lowpass', 7800, 3))
-    # Soft broadcast compression via envelope follower + tanh warmth
-    env = lfilt(np.abs(x), butter('lowpass', 18))
-    x = x / (0.18 + 1.6 * env)
-    x = np.tanh(1.65 * x)
+    # Broadcast arcade PA EQ: warm chest punch + crisp intelligible presence (no mud!)
+    x = lfilt(x, butter('highpass', 85), peaking(155, 4.2, 1.0), peaking(460, -1.8, 1.1),
+              peaking(3400, 4.8, 1.1), butter('lowpass', 9500, 3))
+    # Punchy broadcast compressor
+    env = lfilt(np.abs(x), butter('lowpass', 22))
+    x = x / (0.22 + 1.35 * env)
+    x = np.tanh(1.35 * x)
 
-    # Short stadium PA slapback + reverb
+    # Subtle bright stadium slapback reverb (kept tight so voice stays crystal clear!)
     seed = sum(ord(c) * (i + 1) for i, c in enumerate(name))
-    ir = make_ir(0.45, 0.35, np.random.default_rng(seed), lp=5200, predelay=0.018, stereo=False)
+    ir = make_ir(0.32, 0.24, np.random.default_rng(seed), lp=6400, predelay=0.014, stereo=False)
     wet = signal.fftconvolve(x, ir)[:len(x)]
-    y = 0.82 * x + 0.24 * wet
+    y = 0.88 * x + 0.16 * wet
 
-    # Clean fade-in/out
-    fi = min(int(0.005 * SR), len(y) // 4)
-    fo = min(int(0.08 * SR), len(y) // 4)
+    fi = min(int(0.004 * SR), len(y) // 4)
+    fo = min(int(0.06 * SR), len(y) // 4)
     y[:fi] *= np.linspace(0, 1, fi)
     y[-fo:] *= np.linspace(1, 0, fo) ** 2
-    return lfilt(y, butter('highpass', 65), butter('lowpass', 9000))
+    return lfilt(y, butter('highpass', 75), butter('lowpass', 10500))
 
 
 # ---------------------------------------------------------------------------

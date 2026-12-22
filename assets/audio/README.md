@@ -51,6 +51,7 @@ All audio assets are procedurally synthesized offline by `tools/audio/gen_audio.
 | `ui_back.ogg` | 0.18s | Mono | No | 5.4 KB | UI cancel / back blip |
 | `ui_tick.ogg` | 0.05s | Mono | No | 3.9 KB | UI timer tick |
 | `ui_start.ogg` | 0.75s | Mono | No | 10.9 KB | Press Start / coin-in fanfare |
+| `coin_in.ogg` | 0.62s | Mono | No | 7.7 KB | Arcade coin insert metallic chime |
 | `time_extend.ogg` | 0.90s | Mono | No | 12.9 KB | Checkpoint time extended chime |
 | `lap.ogg` | 0.55s | Mono | No | 8.1 KB | Lap completed chime |
 | `eliminated.ogg` | 1.10s | Mono | No | 12.5 KB | Eliminated buzzer |
@@ -61,30 +62,31 @@ All audio assets are procedurally synthesized offline by `tools/audio/gen_audio.
 
 | File | Duration | Channels | Loop | Size | Description |
 | --- | ---: | :---: | :---: | ---: | --- |
-| `vo_title.ogg` | 2.17s | Mono | No | 24.2 KB | Announcer: "ARIZONA five hundred!" |
-| `vo_select_mode.ogg` | 1.84s | Mono | No | 21.1 KB | Announcer: "Select game mode" |
-| `vo_select_course.ogg` | 1.58s | Mono | No | 18.4 KB | Announcer: "Select course" |
-| `vo_select_car.ogg` | 1.73s | Mono | No | 20.8 KB | Announcer: "Select your car" |
-| `vo_select_trans.ogg` | 1.99s | Mono | No | 21.7 KB | Announcer: "Select transmission" |
-| `vo_automatic.ogg` | 1.23s | Mono | No | 15.2 KB | Announcer: "Automatic" |
-| `vo_manual.ogg` | 1.14s | Mono | No | 14.5 KB | Announcer: "Manual" |
-| `vo_get_ready.ogg` | 1.16s | Mono | No | 14.3 KB | Announcer: "Get ready!" |
-| `vo_go.ogg` | 2.57s | Mono | No | 23.5 KB | Announcer: "Green flag! Go go go!" |
-| `vo_final_lap.ogg` | 1.34s | Mono | No | 15.6 KB | Announcer: "Final lap!" |
-| `vo_time_extended.ogg` | 1.60s | Mono | No | 17.2 KB | Announcer: "Time extended!" |
-| `vo_game_over.ogg` | 1.23s | Mono | No | 15.6 KB | Announcer: "Game over" |
-| `vo_time_over.ogg` | 1.28s | Mono | No | 14.9 KB | Announcer: "Time over" |
-| `vo_pit_in.ogg` | 1.09s | Mono | No | 12.1 KB | Announcer: "Pit in!" |
-| `vo_pit_out.ogg` | 1.31s | Mono | No | 13.3 KB | Announcer: "Go go go!" |
-| `vo_eliminated.ogg` | 1.27s | Mono | No | 14.9 KB | Announcer: "Eliminated!" |
-| `vo_winner.ogg` | 0.92s | Mono | No | 11.7 KB | Announcer: "Winner!" |
-| `vo_new_record.ogg` | 1.24s | Mono | No | 14.5 KB | Announcer: "New record!" |
-| `vo_continue.ogg` | 1.21s | Mono | No | 14.3 KB | Announcer: "Continue?" |
-| `vo_checkered.ogg` | 1.56s | Mono | No | 15.5 KB | Announcer: "Checkered flag!" |
-| `vo_hurry.ogg` | 1.16s | Mono | No | 13.9 KB | Announcer: "Hurry up!" |
-| `vo_rolling.ogg` | 1.44s | Mono | No | 16.0 KB | Announcer: "Rolling start!" |
-| `vo_position_up.ogg` | 1.26s | Mono | No | 15.7 KB | Announcer: "Nice pass!" |
-| `vo_slipstream.ogg` | 1.34s | Mono | No | 14.6 KB | Announcer: "Slipstream!" |
-| `vo_rival.ogg` | 1.64s | Mono | No | 18.4 KB | Announcer: "Rival approaching!" |
+| `vo_title.ogg` | 2.84s | Mono | No | 24.0 KB | Announcer: "Arizona Five Hundred! Yeah!" |
+| `vo_coin.ogg` | 3.16s | Mono | No | 28.1 KB | Announcer: "Credit accepted! Ready to race!" |
+| `vo_select_mode.ogg` | 1.23s | Mono | No | 13.3 KB | Announcer: "Select your mode!" |
+| `vo_select_course.ogg` | 1.33s | Mono | No | 13.8 KB | Announcer: "Select your course!" |
+| `vo_select_car.ogg` | 1.20s | Mono | No | 12.3 KB | Announcer: "Choose your car!" |
+| `vo_select_trans.ogg` | 1.38s | Mono | No | 14.1 KB | Announcer: "Select transmission!" |
+| `vo_automatic.ogg` | 1.02s | Mono | No | 11.6 KB | Announcer: "Automatic!" |
+| `vo_manual.ogg` | 1.53s | Mono | No | 15.2 KB | Announcer: "Manual transmission!" |
+| `vo_get_ready.ogg` | 0.91s | Mono | No | 10.4 KB | Announcer: "Get ready!" |
+| `vo_go.ogg` | 3.02s | Mono | No | 26.1 KB | Announcer: "Green flag! Go, go, go!" |
+| `vo_final_lap.ogg` | 2.64s | Mono | No | 23.3 KB | Announcer: "Final lap! Give it everything!" |
+| `vo_time_extended.ogg` | 2.69s | Mono | No | 25.0 KB | Announcer: "Time extended! Keep pushing!" |
+| `vo_game_over.ogg` | 0.94s | Mono | No | 10.6 KB | Announcer: "Game over!" |
+| `vo_time_over.ogg` | 1.05s | Mono | No | 11.0 KB | Announcer: "Time over!" |
+| `vo_pit_in.ogg` | 2.99s | Mono | No | 26.5 KB | Announcer: "Box, box! Pit lane!" |
+| `vo_pit_out.ogg` | 3.09s | Mono | No | 25.5 KB | Announcer: "Go, go, go! Back on track!" |
+| `vo_eliminated.ogg` | 1.13s | Mono | No | 12.9 KB | Announcer: "Eliminated!" |
+| `vo_winner.ogg` | 3.01s | Mono | No | 26.4 KB | Announcer: "Checkered flag! You are the champion!" |
+| `vo_new_record.ogg` | 2.84s | Mono | No | 25.8 KB | Announcer: "New track record! Incredible!" |
+| `vo_continue.ogg` | 0.96s | Mono | No | 10.4 KB | Announcer: "Continue?" |
+| `vo_checkered.ogg` | 2.67s | Mono | No | 23.5 KB | Announcer: "Checkered flag! Great race!" |
+| `vo_hurry.ogg` | 2.43s | Mono | No | 22.3 KB | Announcer: "Hurry up! Step on it!" |
+| `vo_rolling.ogg` | 3.74s | Mono | No | 29.0 KB | Announcer: "Gentlemen, start your engines! Rolling start!" |
+| `vo_position_up.ogg` | 1.06s | Mono | No | 11.1 KB | Announcer: "What a pass!" |
+| `vo_slipstream.ogg` | 1.11s | Mono | No | 12.4 KB | Announcer: "Slipstream!" |
+| `vo_rival.ogg` | 2.72s | Mono | No | 23.6 KB | Announcer: "Watch out! Rival approaching!" |
 
-**Total**: 66 files, 8.80 MB
+**Total**: 68 files, 8.88 MB

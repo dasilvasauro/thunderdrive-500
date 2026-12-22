@@ -9,8 +9,8 @@ Each backdrop's top row is a flat colour; set the engine sky top/horizon to matc
 
 | File | Top row colour |
 |---|---|
-| backdrop_canyon.png | `#3b78c4` |
-| backdrop_day.png | `#2d6fd8` |
+| backdrop_canyon.png | `#164ca8` |
+| backdrop_day.png | `#0d3b9e` |
 | backdrop_night.png | `#0a0e22` |
 | backdrop_twilight.png | `#0d1236` |
 
@@ -40,6 +40,8 @@ Each backdrop's top row is a flat colour; set the engine sky top/horizon to matc
 | dirt.png | 256x256 | RGB | Tileable dirt. |
 | fence.png | 128x128 | RGBA | Chain-link catch fence with top pipe (alpha holes). |
 | flare.png | 64x64 | RGBA | Radial glow (additive). |
+| from_the_woods_16bit.png | 480x240 | RGBA |  |
+| from_the_woods_logo.png | 1024x512 | RGBA |  |
 | garage.png | 256x256 | RGB | Pit garage door; number plate area left blank. |
 | grass.png | 256x256 | RGB | Tileable grass. |
 | light_tower.png | 64x64 | RGBA | Floodlight lamp panel. |
@@ -49,6 +51,8 @@ Each backdrop's top row is a flat colour; set the engine sky top/horizon to matc
 | pedal_brake_pressed.png | 160x150 | RGBA |  |
 | pedal_gas.png | 128x200 | RGBA |  |
 | pedal_gas_pressed.png | 128x200 | RGBA |  |
+| pit_arrows.png | 256x256 | RGBA |  |
+| pit_sign.png | 512x128 | RGB |  |
 | portrait_player.png | 128x128 | RGBA | Player portrait (helmet, visor down). |
 | portraits.png | 768x128 | RGBA | 6 rival portraits 128x128 (index 0..5). |
 | rock.png | 512x512 | RGB | Tileable canyon rock strata. |

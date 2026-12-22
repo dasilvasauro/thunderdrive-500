@@ -14,12 +14,15 @@ const VIB_NAMES := ["OFF", "LOW", "HIGH"]
 const STEER_NAMES := ["TILT", "TOUCH"]
 const SCALE_NAMES := ["50%", "75%", "100%"]
 const SCALE_VALUES := [0.5, 0.75, 1.0]
+const TILT_SENS_NAMES := ["LOW", "NORMAL", "HIGH"]
+const TILT_SENS_VALUES := [0.75, 1.0, 1.35]
 
 var settings := {
 	"scanlines": 1,
 	"difficulty": 1,
 	"steering": 0,
 	"tilt_sens": 1.0,
+	"tilt_sens_idx": 1,
 	"tilt_invert": false,
 	"vibration": 2,
 	"music_vol": 0.8,
@@ -28,7 +31,11 @@ var settings := {
 	"units": 0,
 	"camera": 0,
 	"speed_fx": true,
+	"sunrays": true,
 }
+
+# Daytona arcade credits counter (starts at 0 on boot; tap coin zone to insert!)
+var credits: int = 0
 
 # Current selections (filled by the menu flow)
 var mode: int = Mode.ARCADE
@@ -139,10 +146,14 @@ func calibrate_tilt() -> void:
 	tilt_center = _tilt_value
 
 
+func insert_credit() -> void:
+	credits = mini(99, credits + 1)
+
+
 func get_tilt_raw() -> float:
 	if not has_tilt():
 		return 0.0
-	var t := (_tilt_value - tilt_center) / deg_to_rad(26.0) * float(settings.tilt_sens)
+	var t := (_tilt_value - tilt_center) / deg_to_rad(24.0) * float(settings.tilt_sens)
 	if settings.tilt_invert:
 		t = -t
 	return clampf(t, -1.0, 1.0)
@@ -153,13 +164,13 @@ func get_steer() -> float:
 	if absf(touch_steer) > absf(s):
 		s = touch_steer
 	if settings.steering == 0 and has_tilt():
-		var t := (_tilt_value - tilt_center) / deg_to_rad(26.0) * float(settings.tilt_sens)
+		var t := (_tilt_value - tilt_center) / deg_to_rad(24.0) * float(settings.tilt_sens)
 		if settings.tilt_invert:
 			t = -t
-		if absf(t) < 0.035:
+		if absf(t) < 0.05:
 			t = 0.0
 		t = clampf(t, -1.0, 1.0)
-		t = signf(t) * pow(absf(t), 1.25)
+		t = signf(t) * pow(absf(t), 1.15)
 		if absf(t) > absf(s):
 			s = t
 	return clampf(s, -1.0, 1.0)
@@ -179,9 +190,11 @@ func load_settings() -> void:
 	if cf.load(SETTINGS_PATH) == OK:
 		for k in settings.keys():
 			settings[k] = cf.get_value("settings", k, settings[k])
+	settings.tilt_sens = TILT_SENS_VALUES[clampi(int(settings.tilt_sens_idx), 0, 2)]
 
 
 func save_settings() -> void:
+	settings.tilt_sens = TILT_SENS_VALUES[clampi(int(settings.tilt_sens_idx), 0, 2)]
 	var cf := ConfigFile.new()
 	for k in settings.keys():
 		cf.set_value("settings", k, settings[k])
