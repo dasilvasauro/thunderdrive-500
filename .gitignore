@@ -1,0 +1,10 @@
+.godot/
+build/
+*.apk
+*.aab
+*.idsig
+**/__pycache__/
+tools/audio/.build/
+assets/textures/backdrop_night_src.jpg
+*.pyc
+.DS_Store
