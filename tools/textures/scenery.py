@@ -764,6 +764,77 @@ def _gen_flare():
     return arr
 
 
+def _gen_flash_star():
+    N = 64
+    y, x = np.mgrid[0:N, 0:N]
+    dx = (x - 31.5) / 31.5
+    dy = (y - 31.5) / 31.5
+    r = np.sqrt(dx * dx + dy * dy)
+    core = np.exp(-((r / 0.15) ** 2))
+    halo = np.exp(-((r / 0.36) ** 2)) * 0.42
+    # Crisp horizontal and vertical camera glare spikes
+    h_ray = np.exp(-((dy / 0.048) ** 2)) * np.exp(-((np.abs(dx) / 0.72) ** 1.4))
+    v_ray = np.exp(-((dx / 0.048) ** 2)) * np.exp(-((np.abs(dy) / 0.72) ** 1.4))
+    # Faint 45-degree secondary rays
+    d1 = (dx + dy) * 0.7071
+    d2 = (dx - dy) * 0.7071
+    x1 = np.exp(-((d1 / 0.042) ** 2)) * np.exp(-((np.abs(d2) / 0.48) ** 1.5)) * 0.48
+    x2 = np.exp(-((d2 / 0.042) ** 2)) * np.exp(-((np.abs(d1) / 0.48) ** 1.5)) * 0.48
+    a = np.clip((core + halo + (h_ray + v_ray) * 0.88 + x1 + x2) * smoothstep(1.0, 0.84, r), 0, 1)
+    arr = np.zeros((N, N, 4), dtype=np.float64)
+    arr[..., 0] = 255.0
+    arr[..., 1] = np.clip(248.0 + core * 7.0, 0, 255.0)
+    arr[..., 2] = np.clip(232.0 + core * 23.0, 0, 255.0)
+    arr[..., 3] = a * 255.0
+    return arr
+
+
+def _gen_rock_gray():
+    H = W = 512
+    warp = fbm(H, W, [28, 12, 4.5], 621)
+    ridges = np.abs(fbm(H, W, [18, 8, 3], 622) - 0.5) * 2.0
+    fine = fbm(H, W, [6, 2.5, 1.1], 623)
+    cracks = np.abs(pnoise(H, W, (5.5, 11.0), 624))
+    crack_mask = smoothstep(0.0, 0.14, cracks)
+    z = (ridges * 0.46 + warp * 0.32 + fine * 0.22) * (0.55 + 0.45 * crack_mask)
+    n = normals_from_height(z, strength=8.0, wrap=True)
+    lit = lambert(n, (-0.42, -0.78, 0.52))
+    stops = [
+        (0.00, hexc("#383e48")),
+        (0.28, hexc("#58606d")),
+        (0.55, hexc("#7b8492")),
+        (0.80, hexc("#9fa8b5")),
+        (1.00, hexc("#68707d")),
+    ]
+    albedo = gradient_stops(np.clip(ridges * 0.52 + warp * 0.33 + fine * 0.15, 0, 1), stops)
+    img = albedo * (0.44 + 0.78 * lit[..., None])
+    img *= (0.64 + 0.36 * crack_mask[..., None])
+    img += pnoise(H, W, 0.85, 625)[..., None] * 5.0
+    return img
+
+
+def _gen_lake_water():
+    H = W = 256
+    y, x = np.mgrid[0:H, 0:W]
+    u = x / float(W)
+    v = y / float(H)
+    wave_a = 0.5 + 0.5 * np.sin((v * 10.0 + fbm(H, W, [18, 6], 641) * 1.4) * 2.0 * np.pi)
+    wave_b = 0.5 + 0.5 * np.sin(((u * 6.0 - v * 14.0) + fbm(H, W, [12, 4], 642) * 1.1) * 2.0 * np.pi)
+    broad = fbm(H, W, [16, 6, 2], 643)
+    h = wave_a * 0.44 + wave_b * 0.32 + broad * 0.24
+    stops = [
+        (0.00, hexc("#0b4d8c")),
+        (0.45, hexc("#147ec2")),
+        (0.82, hexc("#2ca2dc")),
+        (1.00, hexc("#52b8ec")),
+    ]
+    img = gradient_stops(np.clip(h, 0, 1), stops)
+    # Crisp sparkling white/cyan arcade wave glints
+    glint_mask = smoothstep(0.76, 0.94, wave_a * wave_b + 0.22 * pnoise(H, W, 1.8, 644))
+    img = lerp(img, (215, 246, 255), glint_mask * 0.85)
+    return img
+
+
 def _gen_smoke():
     N = 64
     y, x = np.mgrid[0:N, 0:N]
@@ -1104,6 +1175,8 @@ def run():
     save(_gen_sand(), "sand.png", "RGB")
     save(_gen_concrete(), "concrete.png", "RGB")
     save(_gen_rock(), "rock.png", "RGB")
+    save(_gen_rock_gray(), "rock_gray.png", "RGB")
+    save(_gen_lake_water(), "lake_water.png", "RGB")
     save(_gen_dirt(), "dirt.png", "RGB")
     save(_gen_curb("#d82424", "#f0f2f6", 751), "curb.png", "RGB")
     save(_gen_curb("#1c5ad8", "#f6d020", 752), "curb_blue.png", "RGB")
@@ -1117,6 +1190,7 @@ def run():
     save(_gen_tree_round(), "tree_round.png", "RGBA")
     save(_gen_palm(), "palm.png", "RGBA")
     save(_gen_flare(), "flare.png", "RGBA")
+    save(_gen_flash_star(), "flash_star.png", "RGBA")
     save(_gen_smoke(), "smoke.png", "RGBA")
     save(_gen_spark(), "spark.png", "RGBA")
     save(_gen_carving(), "carving.png", "RGB")

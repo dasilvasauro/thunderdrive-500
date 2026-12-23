@@ -51,6 +51,14 @@ var _pair_hit_cd := {} # "i_j" -> float
 var _debris: Array = [] # [{node, vel, rot_vel, life, max_life, ground_y, bounced}]
 var _fireballs: Array = [] # [{mi, mat, vel, life, max_life, start_s, end_s, kind}]
 var _shockwaves: Array = [] # [{mi, mat, life, max_life}]
+var _exp_lights: Array = [] # [{light, base_energy, life, max_life, peak_col, mid_col, end_col, rise_spd}]
+var _exp_decals: Array = [] # [{mi, mat, life, max_life, kind, base_a}]
+var _exp_sub_blasts: Array = [] # [{delay, pos, fwd, speed, gy, is_human}]
+var _exp_flash_rect: ColorRect = null
+var _exp_flash_alpha := 0.0
+var _exp_core_tex: ImageTexture
+var _exp_fire_tex: ImageTexture
+var _exp_smoke_tex: ImageTexture
 var _wreck_pos := Vector3.ZERO
 var _wreck_fwd := Vector3.FORWARD
 var _spark_mesh: ArrayMesh
@@ -131,8 +139,18 @@ func _ready() -> void:
 	var active_track_idx := demo_track_index if (demo_mode and demo_track_index >= 0) else Game.track_index
 	_rng.seed = int(Time.get_ticks_msec()) ^ (active_track_idx * 7919)
 	_flare_tex = Game.tex("flare.png")
+	_init_explosion_textures()
 	_spark_mesh = _build_spark_mesh()
 	_cam_mode = int(Game.settings.camera)
+
+	var flash_layer := CanvasLayer.new()
+	flash_layer.layer = 6
+	add_child(flash_layer)
+	_exp_flash_rect = ColorRect.new()
+	_exp_flash_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_exp_flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exp_flash_rect.color = Color(1.0, 0.88, 0.58, 0.0)
+	flash_layer.add_child(_exp_flash_rect)
 
 	# 1. Bake track & build 3D world
 	track = TrackData.bake(active_track_idx, 4.0)
@@ -612,6 +630,101 @@ func _resolve_car_collisions() -> void:
 							hud.show_rival_taunt(other.rival_data.name, taunts[_rng.randi_range(0, taunts.size() - 1)], int(other.rival_data.portrait))
 
 
+func _init_explosion_textures() -> void:
+	# 1. Blinding white-yellow starburst core texture
+	var c_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var dx := (float(x) - 31.5) / 31.5
+			var dy := (float(y) - 31.5) / 31.5
+			var d := sqrt(dx * dx + dy * dy)
+			var ang := atan2(dy, dx)
+			var ray := 0.85 + 0.15 * absf(cos(ang * 4.0))
+			var core := exp(-((d / 0.28) * (d / 0.28)))
+			var halo := exp(-((d / 0.62) * (d / 0.62))) * 0.72 * ray
+			var a := clampf((core + halo) * (1.0 - smoothstep(0.75, 1.0, d)), 0.0, 1.0)
+			var col := Color(1.0, 0.99, 0.86).lerp(Color(1.0, 0.64, 0.16), clampf(d * 1.15, 0.0, 1.0))
+			c_img.set_pixel(x, y, Color(col.r, col.g, col.b, a))
+	_exp_core_tex = ImageTexture.create_from_image(c_img)
+
+	# 2. Puffy billowing organic fire cloud texture (overlapping rounded puffs — no star/petal lobes!)
+	var f_rng := RandomNumberGenerator.new()
+	f_rng.seed = 91827
+	var f_puffs: Array[Vector4] = [] # (cx, cy, radius, heat_boost)
+	f_puffs.append(Vector4(0.0, 0.0, 0.56, 1.0))
+	for pi in 12:
+		var pa := float(pi) / 12.0 * TAU + f_rng.randf_range(-0.28, 0.28)
+		var pr := f_rng.randf_range(0.18, 0.42)
+		var rad := f_rng.randf_range(0.30, 0.44)
+		f_puffs.append(Vector4(cos(pa) * pr, sin(pa) * pr, rad, f_rng.randf_range(0.55, 0.92)))
+	var f_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var dx := (float(x) - 31.5) / 31.5
+			var dy := (float(y) - 31.5) / 31.5
+			var d_edge := sqrt(dx * dx + dy * dy)
+			var density := 0.0
+			var heat := 0.0
+			for p in f_puffs:
+				var px := dx - p.x
+				var py := dy - p.y
+				var pd := sqrt(px * px + py * py) / p.z
+				if pd < 1.0:
+					var w := (1.0 - pd * pd)
+					w = w * w
+					density += w * 0.72
+					heat = maxf(heat, w * p.w)
+			# Soft edge clip so nothing hits the texture border
+			var border := 1.0 - smoothstep(0.58, 0.98, d_edge)
+			density *= border
+			var a := clampf(smoothstep(0.04, 0.62, density), 0.0, 1.0) * (1.0 - smoothstep(0.68, 1.0, d_edge))
+			var h_val := clampf(heat * 1.18 - d_edge * 0.42, 0.0, 1.0)
+			var c: Color
+			if h_val > 0.62:
+				c = Color(1.0, 0.68, 0.14).lerp(Color(1.0, 0.98, 0.78), (h_val - 0.62) / 0.38)
+			elif h_val > 0.25:
+				c = Color(0.95, 0.26, 0.04).lerp(Color(1.0, 0.68, 0.14), (h_val - 0.25) / 0.37)
+			else:
+				c = Color(0.82, 0.14, 0.02).lerp(Color(0.95, 0.26, 0.04), h_val / 0.25)
+			c.a = a
+			f_img.set_pixel(x, y, c)
+	_exp_fire_tex = ImageTexture.create_from_image(f_img)
+
+	# 3. Lumpy billowing charcoal/dark-gray smoke plume texture (overlapping rounded puffs)
+	var s_rng := RandomNumberGenerator.new()
+	s_rng.seed = 44713
+	var s_puffs: Array[Vector4] = []
+	s_puffs.append(Vector4(0.0, 0.02, 0.56, 0.85))
+	for pi in 11:
+		var pa := float(pi) / 11.0 * TAU + s_rng.randf_range(-0.30, 0.30)
+		var pr := s_rng.randf_range(0.16, 0.42)
+		var rad := s_rng.randf_range(0.32, 0.46)
+		s_puffs.append(Vector4(cos(pa) * pr, sin(pa) * pr, rad, s_rng.randf_range(0.45, 1.0)))
+	var s_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in 64:
+		for x in 64:
+			var dx := (float(x) - 31.5) / 31.5
+			var dy := (float(y) - 31.5) / 31.5
+			var d_edge := sqrt(dx * dx + dy * dy)
+			var density := 0.0
+			var ridge := 0.0
+			for p in s_puffs:
+				var px := dx - p.x
+				var py := dy - p.y
+				var pd := sqrt(px * px + py * py) / p.z
+				if pd < 1.0:
+					var w := (1.0 - pd * pd)
+					density += w * w * 0.72
+					ridge = maxf(ridge, w * p.w)
+			var border := 1.0 - smoothstep(0.56, 0.98, d_edge)
+			density *= border
+			var a := clampf(smoothstep(0.04, 0.65, density) * 0.84, 0.0, 0.84) * (1.0 - smoothstep(0.65, 1.0, d_edge))
+			var top_lit := clampf(0.55 - dy * 0.38, 0.22, 0.95)
+			var g := lerpf(0.10, 0.30, ridge * top_lit)
+			s_img.set_pixel(x, y, Color(g * 1.08, g * 0.96, g * 0.90, a))
+	_exp_smoke_tex = ImageTexture.create_from_image(s_img)
+
+
 func _make_puff_tex(inner: Color, mid: Color, outer: Color) -> ImageTexture:
 	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for y in 64:
@@ -633,6 +746,191 @@ func _make_puff_tex(inner: Color, mid: Color, outer: Color) -> ImageTexture:
 	return ImageTexture.create_from_image(img)
 
 
+func _spawn_explosion_burst(exp_pos: Vector3, exp_fwd: Vector3, spd: float, gy: float, scale_mul := 1.0, is_primary := true) -> void:
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+
+	# Dynamic OmniLight3D illuminating surrounding asphalt, walls, cars & mountains!
+	var main_light := OmniLight3D.new()
+	main_light.position = exp_pos + Vector3(0.0, 3.2 * scale_mul, 0.0)
+	main_light.light_color = Color(1.0, 0.90, 0.56)
+	main_light.light_energy = 16.0 * scale_mul
+	main_light.omni_range = 68.0 * scale_mul
+	main_light.omni_attenuation = 1.15
+	main_light.shadow_enabled = false
+	add_child(main_light)
+	_exp_lights.append({
+		"light": main_light,
+		"base_energy": 16.0 * scale_mul,
+		"life": 1.75 if is_primary else 0.95,
+		"max_life": 1.75 if is_primary else 0.95,
+		"peak_col": Color(1.0, 0.95, 0.68),
+		"mid_col": Color(1.0, 0.48, 0.08),
+		"end_col": Color(0.82, 0.14, 0.02),
+		"rise_spd": 3.2,
+	})
+
+	if is_primary:
+		# Fast intense ground-flash bounce light
+		var g_light := OmniLight3D.new()
+		g_light.position = exp_pos + Vector3(0.0, 1.0, 0.0)
+		g_light.light_color = Color(1.0, 0.96, 0.78)
+		g_light.light_energy = 12.0
+		g_light.omni_range = 38.0
+		g_light.omni_attenuation = 1.3
+		g_light.shadow_enabled = false
+		add_child(g_light)
+		_exp_lights.append({
+			"light": g_light,
+			"base_energy": 12.0,
+			"life": 0.48,
+			"max_life": 0.48,
+			"peak_col": Color(1.0, 0.98, 0.85),
+			"mid_col": Color(1.0, 0.65, 0.18),
+			"end_col": Color(0.95, 0.28, 0.04),
+			"rise_spd": 0.4,
+		})
+
+		# Ground blast decals: soft feathered charred scorch + additive golden-orange light pool
+		var scorch_mi := MeshInstance3D.new()
+		var sc_qm := QuadMesh.new(); sc_qm.size = Vector2(18.0, 18.0)
+		scorch_mi.mesh = sc_qm
+		var sc_mat := StandardMaterial3D.new()
+		sc_mat.albedo_texture = _make_puff_tex(Color(0.04, 0.03, 0.02, 0.76), Color(0.06, 0.04, 0.03, 0.34), Color(0.08, 0.05, 0.03, 0.0))
+		sc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sc_mat.albedo_color = Color(1.0, 1.0, 1.0, 0.86)
+		scorch_mi.material_override = sc_mat
+		scorch_mi.position = Vector3(exp_pos.x, gy + 0.04, exp_pos.z)
+		scorch_mi.rotation.x = -PI * 0.5
+		add_child(scorch_mi)
+		_exp_decals.append({"mi": scorch_mi, "mat": sc_mat, "life": 4.6, "max_life": 4.6, "kind": 0, "base_a": 0.86})
+
+		var pool_mi := MeshInstance3D.new()
+		var pl_qm := QuadMesh.new(); pl_qm.size = Vector2(28.0, 28.0)
+		pool_mi.mesh = pl_qm
+		var pl_mat := StandardMaterial3D.new()
+		pl_mat.albedo_texture = _exp_core_tex
+		pl_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pl_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		pl_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		pl_mat.albedo_color = Color(1.0, 0.62, 0.14, 0.84)
+		pool_mi.material_override = pl_mat
+		pool_mi.position = Vector3(exp_pos.x, gy + 0.06, exp_pos.z)
+		pool_mi.rotation.x = -PI * 0.5
+		add_child(pool_mi)
+		_exp_decals.append({"mi": pool_mi, "mat": pl_mat, "life": 1.15, "max_life": 1.15, "kind": 1, "base_a": 0.84})
+
+	# Layer A: Blinding additive core flashes (kind = 2)
+	var core_n := 3 if is_primary else 1
+	for _k in core_n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = _exp_core_tex
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.albedo_color = Color(1.0, 0.96, 0.78, 0.98)
+		mi.material_override = mat
+		mi.position = exp_pos + Vector3(_rng.randf_range(-0.6, 0.6), _rng.randf_range(0.9, 2.2) * scale_mul, _rng.randf_range(-0.6, 0.6))
+		add_child(mi)
+		var life := _rng.randf_range(0.28, 0.44)
+		_fireballs.append({
+			"mi": mi, "mat": mat,
+			"vel": exp_fwd * (spd * 0.06) + Vector3(0.0, _rng.randf_range(1.5, 4.0), 0.0),
+			"life": life, "max_life": life,
+			"start_s": _rng.randf_range(4.6, 6.8) * scale_mul,
+			"end_s": _rng.randf_range(15.0, 20.0) * scale_mul,
+			"kind": 2,
+		})
+
+	# Layer B: Dense volumetric turbulent fireballs overlapping into one roaring plume (kind = 0)
+	var fire_n := 20 if is_primary else 8
+	for k in fire_n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = _exp_fire_tex
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(1.0, 0.96, 0.88, 0.98)
+		mi.material_override = mat
+		var ang := (TAU / float(fire_n)) * float(k) + _rng.randf_range(-0.22, 0.22)
+		var out_spd := _rng.randf_range(0.7, 3.6) * scale_mul
+		var up_spd := _rng.randf_range(4.2, 12.2) * scale_mul
+		mi.position = exp_pos + Vector3(cos(ang) * 0.75, _rng.randf_range(0.6, 2.0), sin(ang) * 0.75) * scale_mul
+		add_child(mi)
+		var life := _rng.randf_range(0.95, 1.75) if is_primary else _rng.randf_range(0.65, 1.15)
+		_fireballs.append({
+			"mi": mi, "mat": mat,
+			"vel": exp_fwd * (spd * 0.08) + Vector3(cos(ang) * out_spd, up_spd, sin(ang) * out_spd),
+			"life": life, "max_life": life,
+			"start_s": _rng.randf_range(4.8, 6.8) * scale_mul,
+			"end_s": _rng.randf_range(10.2, 14.2) * scale_mul,
+			"kind": 0,
+		})
+
+	# Layer C: Bright additive surging inner flame tongues (kind = 3)
+	var tongue_n := 10 if is_primary else 4
+	for k in tongue_n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = _exp_fire_tex
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.albedo_color = Color(1.0, 0.88, 0.42, 0.92)
+		mi.material_override = mat
+		var ang := (TAU / float(tongue_n)) * float(k) + _rng.randf_range(-0.28, 0.28)
+		var out_spd := _rng.randf_range(0.8, 3.8) * scale_mul
+		var up_spd := _rng.randf_range(8.5, 19.0) * scale_mul
+		mi.position = exp_pos + Vector3(cos(ang) * 0.65, _rng.randf_range(0.8, 2.0), sin(ang) * 0.65) * scale_mul
+		add_child(mi)
+		var life := _rng.randf_range(0.55, 1.10)
+		_fireballs.append({
+			"mi": mi, "mat": mat,
+			"vel": exp_fwd * (spd * 0.06) + Vector3(cos(ang) * out_spd, up_spd, sin(ang) * out_spd),
+			"life": life, "max_life": life,
+			"start_s": _rng.randf_range(2.6, 4.0) * scale_mul,
+			"end_s": _rng.randf_range(6.4, 10.2) * scale_mul,
+			"kind": 3,
+		})
+
+	# Layer D: Towering billowing dark smoke plumes (kind = 1)
+	var smoke_n := 22 if is_primary else 6
+	for k in smoke_n:
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = _exp_smoke_tex
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(1.0, 1.0, 1.0, 0.88)
+		mi.material_override = mat
+		var ang := (TAU / float(smoke_n)) * float(k) + _rng.randf_range(-0.25, 0.25)
+		var out_spd := _rng.randf_range(2.0, 8.2) * scale_mul
+		mi.position = exp_pos + Vector3(cos(ang) * 1.15, _rng.randf_range(1.4, 3.2), sin(ang) * 1.15) * scale_mul
+		add_child(mi)
+		var life := _rng.randf_range(2.2, 3.8)
+		_fireballs.append({
+			"mi": mi, "mat": mat,
+			"vel": exp_fwd * (spd * 0.07) + Vector3(cos(ang) * out_spd, _rng.randf_range(8.0, 19.5) * scale_mul, sin(ang) * out_spd),
+			"life": life, "max_life": life,
+			"start_s": _rng.randf_range(4.2, 6.2) * scale_mul,
+			"end_s": _rng.randf_range(11.5, 17.5) * scale_mul,
+			"kind": 1,
+		})
+
+	# Sparks geyser
+	_spawn_sparks(exp_pos + Vector3(0, 0.8, 0), 75 if is_primary else 25, exp_fwd * (spd * 0.24), Vector3.UP, 1.0, gy)
+
+
 func _trigger_car_destruction(car: CarController) -> void:
 	release_pit_slot(car)
 	car.destroyed = true
@@ -649,100 +947,49 @@ func _trigger_car_destruction(car: CarController) -> void:
 	var exp_fwd := -car.global_transform.basis.z
 	var gy := exp_pos.y + 0.08
 	var is_human := car.is_player and not car.is_cpu_demo
+	var dist := 0.0 if is_human else (player.global_position.distance_to(exp_pos) if player else 999.0)
+	var flash_a := 0.46 if (is_human or dist < 25.0) else clampf(lerpf(0.46, 0.0, (dist - 25.0) / 165.0), 0.0, 0.46)
+	_exp_flash_alpha = maxf(_exp_flash_alpha, flash_a)
+
 	if is_human:
 		_wreck_pos = exp_pos
 		_wreck_fwd = exp_fwd
-		Audio.sfx("firework_boom", 2.0, 0.55)
-		Audio.sfx("crash_heavy", 1.5, 0.70)
-		Audio.sfx("backfire", 0.0, 0.62)
+		Audio.sfx("firework_boom", 2.0, 0.52)
+		Audio.sfx("crash_heavy", 1.5, 0.68)
+		Audio.sfx("backfire", 0.0, 0.60)
 		Audio.sfx("eliminated", -1.0, 0.85)
 		Haptics.crash(1.0)
-		_cam_shake = 2.2
+		_cam_shake = 2.6
 	else:
-		var dist := player.global_position.distance_to(exp_pos) if player else 999.0
 		var attn := clampf(1.0 - dist / 240.0, 0.0, 1.0)
 		if attn > 0.08:
 			var db_off := lerpf(-18.0, 0.0, attn)
-			Audio.sfx("firework_boom", db_off, 0.62)
-			Audio.sfx("crash_heavy", db_off - 2.0, 0.75)
-			_cam_shake = maxf(_cam_shake, attn * 1.15)
+			Audio.sfx("firework_boom", db_off, 0.60)
+			Audio.sfx("crash_heavy", db_off - 2.0, 0.72)
+			_cam_shake = maxf(_cam_shake, attn * 1.35)
 			if attn > 0.45:
-				Haptics.crash(attn * 0.55)
+				Haptics.crash(attn * 0.60)
 
-	# 1. Molten spark geyser upward & outward
-	_spawn_sparks(exp_pos + Vector3(0, 0.7, 0), 55, exp_fwd * (car.speed * 0.25), Vector3.UP, 1.0, gy)
+	# 1. Main voluminous multi-layer lit explosion burst
+	_spawn_explosion_burst(exp_pos, exp_fwd, car.speed, gy, 1.0, true)
 
-	# 2. Soft billboarded radial fireball puffs (vivid yellow -> fiery orange -> crimson edge!)
-	var fire_tex := _make_puff_tex(
-		Color(1.0, 0.96, 0.65, 1.0),
-		Color(1.0, 0.48, 0.06, 0.94),
-		Color(0.75, 0.12, 0.02, 0.0))
-	var smoke_tex := _make_puff_tex(
-		Color(0.14, 0.12, 0.12, 0.82),
-		Color(0.22, 0.18, 0.16, 0.58),
-		Color(0.10, 0.08, 0.08, 0.0))
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.0, 1.0)
-
-	for k in 14:
-		var mi := MeshInstance3D.new()
-		mi.mesh = qm
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = fire_tex
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(1.0, 0.95, 0.85, 0.98)
-		mi.material_override = mat
-		var ang := (TAU / 14.0) * float(k) + _rng.randf_range(-0.2, 0.2)
-		var out_spd := _rng.randf_range(4.5, 15.0) if k > 2 else _rng.randf_range(0.5, 3.0)
-		var up_spd := _rng.randf_range(6.0, 16.5)
-		mi.position = exp_pos + Vector3(cos(ang) * 0.8, _rng.randf_range(0.6, 1.6), sin(ang) * 0.8)
-		add_child(mi)
-		var life := _rng.randf_range(0.75, 1.45)
-		_fireballs.append({
-			"mi": mi,
-			"mat": mat,
-			"vel": exp_fwd * (car.speed * 0.12) + Vector3(cos(ang) * out_spd, up_spd, sin(ang) * out_spd),
-			"life": life,
-			"max_life": life,
-			"start_s": _rng.randf_range(2.0, 3.4),
-			"end_s": _rng.randf_range(6.5, 9.8),
-			"kind": 0, # fireball
+	# 2. Queue 2 secondary staggered sub-explosions!
+	for sub_d in [0.18, 0.36]:
+		var off := Vector3(_rng.randf_range(-2.5, 2.5), _rng.randf_range(0.4, 1.8), _rng.randf_range(-2.5, 2.5))
+		_exp_sub_blasts.append({
+			"delay": float(sub_d),
+			"pos": exp_pos + off,
+			"fwd": exp_fwd,
+			"speed": car.speed * 0.5,
+			"gy": gy,
+			"is_human": is_human,
 		})
 
-	# 3. Dark billowing rising smoke plumes
-	for k in 12:
-		var mi := MeshInstance3D.new()
-		mi.mesh = qm
-		var mat := StandardMaterial3D.new()
-		mat.albedo_texture = smoke_tex
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(1.0, 1.0, 1.0, 0.82)
-		mi.material_override = mat
-		var ang := (TAU / 12.0) * float(k) + _rng.randf_range(-0.25, 0.25)
-		var out_spd := _rng.randf_range(3.0, 10.5)
-		mi.position = exp_pos + Vector3(cos(ang) * 1.1, _rng.randf_range(1.2, 2.8), sin(ang) * 1.1)
-		add_child(mi)
-		var life := _rng.randf_range(1.8, 3.2)
-		_fireballs.append({
-			"mi": mi,
-			"mat": mat,
-			"vel": exp_fwd * (car.speed * 0.08) + Vector3(cos(ang) * out_spd, _rng.randf_range(7.0, 14.5), sin(ang) * out_spd),
-			"life": life,
-			"max_life": life,
-			"start_s": _rng.randf_range(2.8, 4.2),
-			"end_s": _rng.randf_range(8.5, 12.0),
-			"kind": 1, # smoke
-		})
-
-	# 4. Two expanding horizontal ground shockwave rings
-	for k in 2:
+	# 3. Three expanding shockwave rings (2 horizontal + 1 tilted ring expanding up to 24m!)
+	for k in 3:
 		var ring := MeshInstance3D.new()
 		var tm := TorusMesh.new()
-		tm.inner_radius = 0.86
+		tm.inner_radius = 0.84
 		tm.outer_radius = 1.0
 		tm.rings = 24
 		tm.ring_segments = 6
@@ -750,14 +997,17 @@ func _trigger_car_destruction(car: CarController) -> void:
 		var rmat := StandardMaterial3D.new()
 		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		rmat.albedo_color = Color(1.0, 0.56, 0.12, 0.90) if k == 0 else Color(1.0, 0.88, 0.35, 0.82)
+		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		rmat.albedo_color = Color(1.0, 0.58, 0.14, 0.92) if k == 0 else (Color(1.0, 0.90, 0.42, 0.86) if k == 1 else Color(1.0, 0.72, 0.25, 0.78))
 		ring.material_override = rmat
-		ring.position = exp_pos + Vector3(0, 0.25 + float(k) * 0.65, 0)
+		ring.position = exp_pos + Vector3(0, 0.3 + float(k) * 0.85, 0)
+		if k == 2:
+			ring.rotation = Vector3(deg_to_rad(38.0), _rng.randf_range(0.0, TAU), deg_to_rad(22.0))
 		add_child(ring)
-		var rlife := 0.65 + float(k) * 0.28
-		_shockwaves.append({"mi": ring, "mat": rmat, "life": rlife, "max_life": rlife})
+		var rlife := 0.68 + float(k) * 0.26
+		_shockwaves.append({"mi": ring, "mat": rmat, "life": rlife, "max_life": rlife, "end_sc": 24.0 if k == 2 else 20.0})
 
-	# 5. Eighteen flying tumbling 3D car parts (hood, roof, spoiler, doors, bumpers, engine, 4 wheels, shards)!
+	# 4. Eighteen flying tumbling 3D car parts (first 6 major parts burn & trail smoke!)
 	var c1: Color = car.livery.c1
 	var c2: Color = car.livery.c2
 	var c3: Color = car.livery.c3
@@ -770,9 +1020,9 @@ func _trigger_car_destruction(car: CarController) -> void:
 		["box", Vector3(1.88, 0.28, 0.14), c2, Vector3(0, 1.05, 2.2)],       # NASCAR spoiler
 		["box", Vector3(0.16, 0.62, 1.45), c1, Vector3(-0.98, 0.66, 0.0)],   # left door
 		["box", Vector3(0.16, 0.62, 1.45), c1, Vector3(0.98, 0.66, 0.0)],    # right door
+		["box", Vector3(0.82, 0.62, 0.92), Color("ff6418"), Vector3(0, 0.68, -1.0)], # glowing engine block
 		["box", Vector3(1.82, 0.36, 0.44), c3, Vector3(0, 0.48, -2.2)],      # front bumper
 		["box", Vector3(1.82, 0.38, 0.40), c3, Vector3(0, 0.50, 2.2)],       # rear bumper
-		["box", Vector3(0.82, 0.62, 0.92), Color("ff6418"), Vector3(0, 0.68, -1.0)], # glowing engine block
 		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(-1.05, 0.40, -1.35)],
 		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(1.05, 0.40, -1.35)],
 		["wheel", Vector3(0.38, 0.72, 0.72), metal, Vector3(-1.05, 0.40, 1.35)],
@@ -807,12 +1057,13 @@ func _trigger_car_destruction(car: CarController) -> void:
 			if ps[2] == Color("ff6418"):
 				pmat.emission_enabled = true
 				pmat.emission = Color("ff4808")
-				pmat.emission_energy_multiplier = 2.4
+				pmat.emission_energy_multiplier = 2.8
 		pmi.material_override = pmat
 		pmi.position = exp_pos + cb * (ps[3] as Vector3)
 		pmi.rotation = Vector3(_rng.randf_range(0, TAU), _rng.randf_range(0, TAU), _rng.randf_range(0, TAU))
 		add_child(pmi)
 		var ang := (TAU / float(part_specs.size())) * float(p_i) + _rng.randf_range(-0.18, 0.18)
+		var is_burning := (p_i < 6)
 		p_i += 1
 		var rad_spd := _rng.randf_range(9.5, 19.5)
 		var up_spd := _rng.randf_range(11.0, 22.0)
@@ -826,6 +1077,8 @@ func _trigger_car_destruction(car: CarController) -> void:
 			"max_life": 4.5,
 			"ground_y": gy + 0.18,
 			"bounced": false,
+			"burning": is_burning,
+			"trail_cd": 0.0,
 		})
 
 	if is_human:
@@ -836,6 +1089,65 @@ func _trigger_car_destruction(car: CarController) -> void:
 
 
 func _update_explosion_fx(dt: float) -> void:
+	# 1. Screen illumination flash decay
+	if _exp_flash_alpha > 0.0:
+		_exp_flash_alpha = maxf(0.0, _exp_flash_alpha - dt * (1.25 + _exp_flash_alpha * 3.5))
+	if _exp_flash_rect:
+		_exp_flash_rect.color.a = _exp_flash_alpha
+
+	# 2. Secondary staggered sub-explosions
+	var sbi := 0
+	while sbi < _exp_sub_blasts.size():
+		var sb: Dictionary = _exp_sub_blasts[sbi]
+		sb.delay = float(sb.delay) - dt
+		if float(sb.delay) <= 0.0:
+			_spawn_explosion_burst(sb.pos, sb.fwd, float(sb.speed), float(sb.gy), 0.72, false)
+			if bool(sb.is_human):
+				Audio.sfx("firework_boom", -2.0, _rng.randf_range(0.68, 0.85))
+				_cam_shake = maxf(_cam_shake, 1.35)
+			_exp_sub_blasts.remove_at(sbi)
+			continue
+		sbi += 1
+
+	# 3. Dynamic OmniLight3D flicker, color cool-down & rise
+	var li := 0
+	while li < _exp_lights.size():
+		var ld: Dictionary = _exp_lights[li]
+		ld.life = float(ld.life) - dt
+		if float(ld.life) <= 0.0:
+			(ld.light as Node).queue_free()
+			_exp_lights.remove_at(li)
+			continue
+		var lt := clampf(1.0 - float(ld.life) / float(ld.max_life), 0.0, 1.0)
+		var lnode: OmniLight3D = ld.light
+		lnode.position.y += float(ld.rise_spd) * dt
+		var flicker := 0.84 + 0.24 * sin(lt * 46.0) * cos(lt * 29.0)
+		var env_curve := (1.0 - smoothstep(0.18, 1.0, lt))
+		lnode.light_energy = float(ld.base_energy) * env_curve * flicker
+		var pcol: Color = ld.peak_col
+		var mcol: Color = ld.mid_col
+		var ecol: Color = ld.end_col
+		lnode.light_color = pcol.lerp(mcol, clampf(lt * 2.1, 0.0, 1.0)) if lt < 0.48 else mcol.lerp(ecol, (lt - 0.48) / 0.52)
+		li += 1
+
+	# 4. Ground scorch & radiant light-pool decals
+	var dci := 0
+	while dci < _exp_decals.size():
+		var dc: Dictionary = _exp_decals[dci]
+		dc.life = float(dc.life) - dt
+		if float(dc.life) <= 0.0:
+			(dc.mi as Node).queue_free()
+			_exp_decals.remove_at(dci)
+			continue
+		var dct := clampf(1.0 - float(dc.life) / float(dc.max_life), 0.0, 1.0)
+		var dmat: StandardMaterial3D = dc.mat
+		if int(dc.kind) == 1:
+			dmat.albedo_color.a = float(dc.base_a) * (1.0 - smoothstep(0.12, 1.0, dct))
+		else:
+			dmat.albedo_color.a = float(dc.base_a) * (1.0 - smoothstep(0.55, 1.0, dct))
+		dci += 1
+
+	# 5. Multi-layer volumetric fireballs, core flashes, inner flame tongues & dark smoke plumes
 	var fi := 0
 	while fi < _fireballs.size():
 		var f: Dictionary = _fireballs[fi]
@@ -845,24 +1157,33 @@ func _update_explosion_fx(dt: float) -> void:
 			_fireballs.remove_at(fi)
 			continue
 		var t := clampf(1.0 - float(f.life) / float(f.max_life), 0.0, 1.0)
+		var kind := int(f.kind)
 		var vel: Vector3 = f.vel
-		vel *= maxf(0.0, 1.0 - (2.2 if int(f.kind) == 0 else 1.5) * dt)
-		if int(f.kind) == 1:
-			vel.y += 2.6 * dt
+		vel *= maxf(0.0, 1.0 - (2.2 if kind == 0 else (1.5 if kind == 1 else 2.6)) * dt)
+		if kind == 1:
+			vel.y += 3.2 * dt
 		f.vel = vel
 		var mi: MeshInstance3D = f.mi
 		mi.position += vel * dt
-		var sc := lerpf(float(f.start_s), float(f.end_s), ease(t, 0.45))
+		var sc := lerpf(float(f.start_s), float(f.end_s), ease(t, 0.42))
 		mi.scale = Vector3.ONE * sc
 		var mat: StandardMaterial3D = f.mat
-		if int(f.kind) == 0:
+		if kind == 0:
 			var col := Color(1.0, 0.96, 0.78).lerp(Color(0.95, 0.28, 0.04), clampf(t * 1.25, 0.0, 1.0))
-			var fade := 1.0 - smoothstep(0.45, 1.0, t)
-			mat.albedo_color = Color(col.r, col.g, col.b, fade * 0.95)
+			var fade := 1.0 - smoothstep(0.46, 1.0, t)
+			mat.albedo_color = Color(col.r, col.g, col.b, fade * 0.96)
+		elif kind == 2:
+			var fade_c := 1.0 - smoothstep(0.15, 1.0, t)
+			mat.albedo_color = Color(1.0, 0.95, 0.74, fade_c * 0.98)
+		elif kind == 3:
+			var col3 := Color(1.0, 0.92, 0.48).lerp(Color(1.0, 0.34, 0.04), clampf(t * 1.4, 0.0, 1.0))
+			var fade3 := 1.0 - smoothstep(0.28, 1.0, t)
+			mat.albedo_color = Color(col3.r, col3.g, col3.b, fade3 * 0.92)
 		else:
-			mat.albedo_color.a = (1.0 - smoothstep(0.25, 1.0, t)) * 0.78
+			mat.albedo_color.a = (1.0 - smoothstep(0.28, 1.0, t)) * 0.86
 		fi += 1
 
+	# 6. Expanding shockwave rings
 	var si := 0
 	while si < _shockwaves.size():
 		var sw: Dictionary = _shockwaves[si]
@@ -873,11 +1194,13 @@ func _update_explosion_fx(dt: float) -> void:
 			continue
 		var t := clampf(1.0 - float(sw.life) / float(sw.max_life), 0.0, 1.0)
 		var mi: MeshInstance3D = sw.mi
-		var sc := lerpf(1.0, 18.0, ease(t, 0.35))
-		mi.scale = Vector3(sc, 0.35, sc)
-		(sw.mat as StandardMaterial3D).albedo_color.a = (1.0 - t) * 0.85
+		var sc := lerpf(1.0, float(sw.get("end_sc", 20.0)), ease(t, 0.35))
+		mi.scale = Vector3(sc, 0.38, sc)
+		(sw.mat as StandardMaterial3D).albedo_color.a = (1.0 - t) * 0.88
 		si += 1
 
+	# 7. Tumbling debris with burning smoke/ember trails!
+	var qm_trail: QuadMesh = null
 	var di := 0
 	while di < _debris.size():
 		var d: Dictionary = _debris[di]
@@ -891,6 +1214,34 @@ func _update_explosion_fx(dt: float) -> void:
 		var node: MeshInstance3D = d.node
 		node.position += vel * dt
 		node.rotation += (d.rot_vel as Vector3) * dt
+		if bool(d.get("burning", false)) and float(d.life) > 1.8 and _fireballs.size() < 95:
+			d.trail_cd = float(d.get("trail_cd", 0.0)) - dt
+			if float(d.trail_cd) <= 0.0:
+				d.trail_cd = 0.09
+				if qm_trail == null:
+					qm_trail = QuadMesh.new(); qm_trail.size = Vector2(1.0, 1.0)
+				var is_ember := _rng.randf() < 0.35
+				var tmi := MeshInstance3D.new()
+				tmi.mesh = qm_trail
+				var tmat := StandardMaterial3D.new()
+				tmat.albedo_texture = _exp_fire_tex if is_ember else _exp_smoke_tex
+				tmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				tmat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+				tmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				if is_ember:
+					tmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+				tmat.albedo_color = Color(1.0, 0.72, 0.24, 0.85) if is_ember else Color(0.9, 0.9, 0.9, 0.65)
+				tmi.material_override = tmat
+				tmi.position = node.position
+				add_child(tmi)
+				_fireballs.append({
+					"mi": tmi, "mat": tmat,
+					"vel": Vector3(0.0, 1.8, 0.0),
+					"life": 0.45 if is_ember else 0.95,
+					"max_life": 0.45 if is_ember else 0.95,
+					"start_s": 0.95, "end_s": 2.4 if is_ember else 3.4,
+					"kind": 3 if is_ember else 1,
+				})
 		var gy: float = d.ground_y
 		if node.position.y < gy:
 			node.position.y = gy

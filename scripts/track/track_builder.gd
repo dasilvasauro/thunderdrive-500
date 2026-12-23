@@ -14,6 +14,8 @@ var _fireworks: Array = [] # [{node, vel, life, max_life, burst, color, particle
 var _flash_sprites: Array[Sprite3D] = []
 var _time := 0.0
 var _flare_tex: Texture2D
+var _flash_tex: Texture2D
+var _water_mat: StandardMaterial3D
 var _rng := RandomNumberGenerator.new()
 var _carving_xz := Vector2(1e9, 1e9)
 var _pit_beacon_mats: Array[StandardMaterial3D] = []
@@ -24,6 +26,9 @@ func build(baked: TrackData.BakedTrack, suit_color: Color) -> void:
 	track = baked
 	_rng.seed = 4200 + track.def.id.hash()
 	_flare_tex = Game.tex("flare.png")
+	_flash_tex = Game.tex("flash_star.png")
+	_water_mat = null
+	_flash_sprites.clear()
 
 	_build_environment()
 	_build_sky_cylinder()
@@ -34,6 +39,22 @@ func build(baked: TrackData.BakedTrack, suit_color: Color) -> void:
 	_build_pit_lane(suit_color)
 	_build_start_gantry()
 	_build_scenery()
+
+
+func _add_camera_flash(parent: Node3D, pos: Vector3, px_size := 0.14) -> void:
+	var sp := Sprite3D.new()
+	sp.texture = _flash_tex if _flash_tex else _flare_tex
+	sp.pixel_size = px_size
+	sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sp.shaded = false
+	sp.modulate = Color(1.0, 0.99, 0.95, 0.0)
+	sp.position = pos
+	sp.visible = false
+	sp.set_meta("phase", _rng.randf_range(0.0, TAU * 2.0))
+	sp.set_meta("r1", _rng.randf_range(4.2, 8.5))
+	sp.set_meta("r2", _rng.randf_range(9.5, 16.5))
+	parent.add_child(sp)
+	_flash_sprites.append(sp)
 
 
 func _build_environment() -> void:
@@ -568,6 +589,11 @@ func _build_pit_lane(_suit_color: Color) -> void:
 		box.material_override = mat_gar
 		box.transform = _upright_xf(d, g_lat, -2.5 + gh * 0.5)
 		add_child(box)
+		var gfl := Node3D.new()
+		gfl.transform = _upright_xf(d, g_lat, 0.0)
+		add_child(gfl)
+		_add_camera_flash(gfl, Vector3(-side * 3.6, top_y - 1.2, -3.5), 0.13)
+		_add_camera_flash(gfl, Vector3(-side * 3.6, top_y + 0.4, 3.5), 0.13)
 
 	# 3 distinct Pit Box stalls (center golden-yellow checkered player stall, outer cyan/yellow stalls; no crew figures)
 	var mat_chk := StandardMaterial3D.new()
@@ -846,7 +872,7 @@ func _build_scenery() -> void:
 	mat_stand_base.albedo_color = Color(0.28, 0.30, 0.36)
 
 	var stand_frags: Array = []
-	if theme == "day" or theme == "twilight":
+	if theme == "day" or theme == "twilight" or theme == "daytona":
 		stand_frags = [0.0, 0.06, 0.12, 0.88, 0.94, 0.45, 0.52, 0.58]
 	else:
 		stand_frags = [0.0, 0.05, 0.93, 0.97]
@@ -953,6 +979,11 @@ func _build_scenery() -> void:
 	# 6. Theme-specific landmarks & foliage/buildings
 	if theme == "day" or theme == "twilight":
 		_build_trees("palm.png" if theme == "day" else "tree_round.png", 60)
+	elif theme == "daytona":
+		_build_daytona_lake()
+		_build_infield_parked_cars()
+		_build_daytona_mountains()
+		_build_daytona_pines()
 	elif theme == "canyon":
 		_build_trees("tree_pine.png", 95)
 		_build_mascot_carving()
@@ -1072,6 +1103,12 @@ func _build_infield_towers(is_night: bool) -> void:
 	cab.position = Vector3(0, t_top + 2.5, 0)
 	tower.add_child(cab)
 
+	# 7 camera flashes along the Race Control Tower windows facing the track
+	for _fi in 4:
+		_add_camera_flash(tower, Vector3(-7.8, _rng.randf_range(t_top + 1.0, t_top + 4.4), _rng.randf_range(-10.5, 10.5)), 0.14)
+	for _fi in 3:
+		_add_camera_flash(tower, Vector3(-6.3, _rng.randf_range(6.0, maxf(7.0, t_top - 2.0)), _rng.randf_range(-9.0, 9.0)), 0.13)
+
 
 func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material, mat_base: Material, is_night: bool) -> void:
 	if track.def.theme == "canyon" or track.def.theme == "night":
@@ -1125,17 +1162,16 @@ func _add_grandstand(d: Dictionary, lat: float, side: float, mat_crowd: Material
 	roof.position = Vector3(7.5, deck_y + 16.0, 0)
 	stand.add_child(roof)
 
-	# Camera flashes embedded in the crowd!
-	for f in (4 if is_night else 2):
-		var sp := Sprite3D.new()
-		sp.texture = _flare_tex
-		sp.pixel_size = 0.09
-		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		sp.modulate = Color(1, 1, 1, 0)
-		sp.position = Vector3(_rng.randf_range(0.0, 13.0), deck_y + _rng.randf_range(2.5, 11.0), _rng.randf_range(-24.0, 24.0))
-		sp.set_meta("phase", _rng.randf_range(0.0, 10.0))
-		stand.add_child(sp)
-		_flash_sprites.append(sp)
+	# 12 (14 at night) starburst camera flashes seated parametrically just IN FRONT of the sloped crowd plane!
+	var f_count := 14 if is_night else 12
+	for _f in f_count:
+		var t := _rng.randf_range(0.08, 0.92)
+		var s_off := lerpf(-9.8, 9.8, t)
+		var pos := Vector3(
+			6.5 + 0.848 * s_off - 0.530 * 0.60,
+			deck_y + 6.2 + 0.530 * s_off + 0.848 * 0.60,
+			_rng.randf_range(-25.0, 25.0))
+		_add_camera_flash(stand, pos, 0.14 if is_night else 0.12)
 
 
 func _build_trees(tex_name: String, count: int) -> void:
@@ -1408,6 +1444,599 @@ func _build_mascot_carving() -> void:
 	holder.add_child(cliff)
 
 
+func _daytona_lake_radius_at(ang: float) -> Vector2:
+	var mod := 1.0 + 0.08 * sin(ang * 2.0 + 0.4) + 0.05 * cos(ang * 3.0 - 0.7)
+	return Vector2(212.0 * mod, 96.0 * mod)
+
+
+func _in_daytona_lake(xz: Vector2, pad := 0.0) -> bool:
+	var center := Vector2(0.0, -22.0)
+	var dv := xz - center
+	var ang := atan2(dv.y, dv.x)
+	var rads := _daytona_lake_radius_at(ang)
+	var rx := maxf(1.0, rads.x + pad)
+	var rz := maxf(1.0, rads.y + pad)
+	var nx := dv.x / rx
+	var nz := dv.y / rz
+	return (nx * nx + nz * nz) <= 1.0
+
+
+func _build_daytona_lake() -> void:
+	var center := Vector3(0.0, 0.0, -22.0)
+	var segs := 40
+	var st_water := SurfaceTool.new()
+	st_water.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_shore := SurfaceTool.new()
+	st_shore.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var water_y := -0.30
+	var inner_y := -0.33
+	var outer_y := -0.42
+	for k in segs:
+		var k1 := (k + 1) % segs
+		var a0 := float(k) / float(segs) * TAU
+		var a1 := float(k1) / float(segs) * TAU
+		var r0 := _daytona_lake_radius_at(a0)
+		var r1 := _daytona_lake_radius_at(a1)
+		var p0 := center + Vector3(cos(a0) * r0.x, water_y, sin(a0) * r0.y)
+		var p1 := center + Vector3(cos(a1) * r1.x, water_y, sin(a1) * r1.y)
+		var c_w := Vector3(center.x, water_y, center.z)
+		st_water.set_normal(Vector3.UP)
+		st_water.set_uv(Vector2(0.5, 0.5)); st_water.add_vertex(c_w)
+		st_water.set_uv(Vector2(0.5 + cos(a0) * 0.5, 0.5 + sin(a0) * 0.5)); st_water.add_vertex(p0)
+		st_water.set_uv(Vector2(0.5 + cos(a1) * 0.5, 0.5 + sin(a1) * 0.5)); st_water.add_vertex(p1)
+
+		var s_in0 := center + Vector3(cos(a0) * (r0.x - 4.0), inner_y, sin(a0) * (r0.y - 4.0))
+		var s_in1 := center + Vector3(cos(a1) * (r1.x - 4.0), inner_y, sin(a1) * (r1.y - 4.0))
+		var s_out0 := center + Vector3(cos(a0) * (r0.x + 14.0), outer_y, sin(a0) * (r0.y + 14.0))
+		var s_out1 := center + Vector3(cos(a1) * (r1.x + 14.0), outer_y, sin(a1) * (r1.y + 14.0))
+		var u0 := float(k) / float(segs) * 16.0
+		var u1 := float(k + 1) / float(segs) * 16.0
+		_add_quad(st_shore, s_out0, s_in0, s_in1, s_out1, Vector2(u0, 0.0), Vector2(u0, 1.0), Vector2(u1, 1.0), Vector2(u1, 0.0), Vector3.UP)
+
+	var m_water := MeshInstance3D.new()
+	m_water.mesh = st_water.commit()
+	_water_mat = StandardMaterial3D.new()
+	_water_mat.albedo_texture = Game.tex("lake_water.png", true)
+	_water_mat.uv1_scale = Vector3(14.0, 7.0, 1.0)
+	_water_mat.roughness = 0.16
+	_water_mat.metallic = 0.22
+	_water_mat.emission_enabled = true
+	_water_mat.emission = Color(0.04, 0.14, 0.22)
+	_water_mat.emission_energy_multiplier = 0.25
+	_water_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m_water.material_override = _water_mat
+	add_child(m_water)
+
+	var m_shore := MeshInstance3D.new()
+	m_shore.mesh = st_shore.commit()
+	var mat_shore := StandardMaterial3D.new()
+	mat_shore.albedo_texture = Game.tex("rock_gray.png", true)
+	mat_shore.albedo_color = Color(0.76, 0.78, 0.80)
+	mat_shore.roughness = 0.94
+	mat_shore.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m_shore.material_override = mat_shore
+	add_child(m_shore)
+
+	# Rocky pine island inside Lake Lloyd
+	var isl_pos := Vector3(58.0, -0.55, -28.0)
+	var mat_isl := StandardMaterial3D.new()
+	mat_isl.albedo_texture = Game.tex("rock_gray.png", true)
+	mat_isl.albedo_color = Color(0.90, 0.92, 0.95)
+	mat_isl.roughness = 0.94
+	mat_isl.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var isl := MeshInstance3D.new()
+	isl.mesh = _build_boulder_mesh(901, 28.0, 6.2)
+	isl.material_override = mat_isl
+	isl.position = isl_pos
+	isl.scale = Vector3(1.25, 1.0, 0.88)
+	add_child(isl)
+
+	var p_mat := StandardMaterial3D.new()
+	p_mat.albedo_texture = Game.tex("tree_pine.png", true)
+	p_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	p_mat.alpha_scissor_threshold = 0.45
+	p_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	p_mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	var pq := QuadMesh.new()
+	pq.size = Vector2(9.0, 14.0)
+	for pi in 7:
+		var ang := float(pi) / 7.0 * TAU + _rng.randf_range(-0.2, 0.2)
+		var rad := _rng.randf_range(3.0, 14.0)
+		var sc := _rng.randf_range(0.75, 1.15)
+		var pt := MeshInstance3D.new()
+		pt.mesh = pq
+		pt.material_override = p_mat
+		pt.position = isl_pos + Vector3(cos(ang) * rad, 3.8 + 6.5 * sc, sin(ang) * rad * 0.72)
+		pt.scale = Vector3.ONE * sc
+		add_child(pt)
+
+	# Wooden lakeside viewing dock extending from the south shore
+	var dock := MeshInstance3D.new()
+	var dm := BoxMesh.new()
+	dm.size = Vector3(7.5, 0.45, 22.0)
+	dock.mesh = dm
+	var mat_wood := StandardMaterial3D.new()
+	mat_wood.albedo_color = Color(0.46, 0.31, 0.18)
+	mat_wood.roughness = 0.9
+	dock.material_override = mat_wood
+	dock.position = Vector3(-25.0, -0.05, 62.0)
+	add_child(dock)
+	var mat_post := StandardMaterial3D.new()
+	mat_post.albedo_color = Color(0.32, 0.20, 0.11)
+	var post_m := CylinderMesh.new()
+	post_m.top_radius = 0.25; post_m.bottom_radius = 0.25; post_m.height = 1.6
+	for px in [-3.4, 3.4]:
+		for pz in [-8.0, 0.0, 8.0]:
+			var pp := MeshInstance3D.new()
+			pp.mesh = post_m
+			pp.material_override = mat_post
+			pp.position = Vector3(-25.0 + px, 0.25, 62.0 + pz)
+			add_child(pp)
+
+	# 2 colorful lakeside spectator viewing pavilions with crowd strips & 10 flashes total
+	var crowd_tex := Game.tex("crowd.png", true)
+	var mat_l_crowd := StandardMaterial3D.new()
+	mat_l_crowd.albedo_texture = crowd_tex
+	mat_l_crowd.uv1_scale = Vector3(2.0, 1.0, 1.0)
+	crowd_mats.append(mat_l_crowd)
+	var roof_cols := [Color("d82824"), Color("1c62d8")]
+	var pav_positions := [Vector3(-70.0, -0.45, 88.0), Vector3(85.0, -0.45, 86.0)]
+	for pi in 2:
+		var pav := Node3D.new()
+		pav.position = pav_positions[pi]
+		add_child(pav)
+		var base := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(20.0, 1.2, 8.0)
+		base.mesh = bm
+		var mb := StandardMaterial3D.new(); mb.albedo_color = Color(0.30, 0.32, 0.38)
+		base.material_override = mb
+		base.position = Vector3(0, 0.6, 0)
+		pav.add_child(base)
+		var roof := MeshInstance3D.new()
+		var rm := BoxMesh.new()
+		rm.size = Vector3(22.0, 0.9, 10.0)
+		roof.mesh = rm
+		var mr := StandardMaterial3D.new(); mr.albedo_color = roof_cols[pi]
+		roof.material_override = mr
+		roof.position = Vector3(0, 5.4, 0)
+		pav.add_child(roof)
+		for sx in [-9.0, 9.0]:
+			var pil := MeshInstance3D.new()
+			var pm := BoxMesh.new(); pm.size = Vector3(0.55, 4.8, 0.55)
+			pil.mesh = pm; pil.material_override = mb
+			pil.position = Vector3(sx, 2.8, 3.2)
+			pav.add_child(pil)
+			var pil2 := pil.duplicate() as MeshInstance3D
+			pil2.position.z = -3.2
+			pav.add_child(pil2)
+		var cr := MeshInstance3D.new()
+		var cqm := QuadMesh.new(); cqm.size = Vector2(18.0, 3.4)
+		cr.mesh = cqm; cr.material_override = mat_l_crowd
+		cr.position = Vector3(0, 2.6, 4.1)
+		pav.add_child(cr)
+		for _fi in 5:
+			_add_camera_flash(pav, Vector3(_rng.randf_range(-8.0, 8.0), _rng.randf_range(2.2, 4.5), 4.6), 0.10)
+
+
+func _spawn_parked_vehicle(parent: Node3D, pos: Vector3, yaw: float, is_rv: bool, col: Color, mat_win: Material, mat_wheel: Material) -> void:
+	var v := Node3D.new()
+	v.position = pos
+	v.rotation.y = yaw
+	parent.add_child(v)
+	var m_body := StandardMaterial3D.new()
+	m_body.albedo_color = col
+	m_body.roughness = 0.36
+	m_body.metallic = 0.22
+	if is_rv:
+		var hull := MeshInstance3D.new()
+		var hm := BoxMesh.new(); hm.size = Vector3(2.55, 2.45, 7.6)
+		hull.mesh = hm; hull.material_override = m_body
+		hull.position = Vector3(0, 1.55, 0)
+		v.add_child(hull)
+		var stripe := MeshInstance3D.new()
+		var sm := BoxMesh.new(); sm.size = Vector3(2.62, 0.36, 7.65)
+		stripe.mesh = sm
+		var m_st := StandardMaterial3D.new()
+		m_st.albedo_color = [Color("e62424"), Color("1858d8"), Color("ff8c18")][_rng.randi_range(0, 2)]
+		stripe.material_override = m_st
+		stripe.position = Vector3(0, 1.45, 0)
+		v.add_child(stripe)
+		var win := MeshInstance3D.new()
+		var wm := BoxMesh.new(); wm.size = Vector3(2.25, 0.72, 0.25)
+		win.mesh = wm; win.material_override = mat_win
+		win.position = Vector3(0, 2.05, 3.72)
+		v.add_child(win)
+		var wh_m := CylinderMesh.new(); wh_m.top_radius = 0.42; wh_m.bottom_radius = 0.42; wh_m.height = 0.35; wh_m.radial_segments = 10
+		for wx in [-1.2, 1.2]:
+			for wz in [-2.3, 2.2]:
+				var w := MeshInstance3D.new(); w.mesh = wh_m; w.material_override = mat_wheel
+				w.position = Vector3(wx, 0.42, wz); w.rotation.z = PI * 0.5
+				v.add_child(w)
+	else:
+		var low := MeshInstance3D.new()
+		var lm := BoxMesh.new(); lm.size = Vector3(1.92, 0.78, 4.35)
+		low.mesh = lm; low.material_override = m_body
+		low.position = Vector3(0, 0.68, 0)
+		v.add_child(low)
+		var cab := MeshInstance3D.new()
+		var cm := BoxMesh.new(); cm.size = Vector3(1.66, 0.62, 2.15)
+		cab.mesh = cm; cab.material_override = mat_win
+		cab.position = Vector3(0, 1.32, -0.15)
+		v.add_child(cab)
+		var wh_m := CylinderMesh.new(); wh_m.top_radius = 0.34; wh_m.bottom_radius = 0.34; wh_m.height = 0.28; wh_m.radial_segments = 10
+		for wx in [-0.92, 0.92]:
+			for wz in [-1.32, 1.32]:
+				var w := MeshInstance3D.new(); w.mesh = wh_m; w.material_override = mat_wheel
+				w.position = Vector3(wx, 0.34, wz); w.rotation.z = PI * 0.5
+				v.add_child(w)
+
+
+func _build_infield_parked_cars() -> void:
+	var holder := Node3D.new()
+	add_child(holder)
+	var car_cols := [
+		Color("e82424"), Color("ffd018"), Color("1c62e8"), Color("20b848"), Color("ff7818"),
+		Color("f2f4f8"), Color("7828d8"), Color("00b8d8"), Color("ff3c90"), Color("b0b8c4"),
+	]
+	var mat_win := StandardMaterial3D.new()
+	mat_win.albedo_color = Color(0.10, 0.14, 0.22)
+	mat_win.roughness = 0.25
+	mat_win.metallic = 0.45
+	var mat_wheel := StandardMaterial3D.new()
+	mat_wheel.albedo_color = Color(0.08, 0.08, 0.10)
+	mat_wheel.roughness = 0.92
+
+	var placed_cars := 0
+	var placed_rvs := 0
+	var flash_anchors: Array[Vector3] = []
+
+	# South lakefront spectator parking rows
+	for row_z in [104.0, 122.0, 140.0, 158.0]:
+		var x := -215.0
+		while x <= 215.0:
+			var xz := Vector2(x + _rng.randf_range(-2.0, 2.0), row_z + _rng.randf_range(-1.5, 1.5))
+			if xz.y < 185.0 and _is_clear_of_track(xz, 22.0) and not _in_daytona_lake(xz, 12.0):
+				var want_rv: bool = (float(row_z) >= 140.0 and placed_rvs < 8 and _rng.randf() < 0.26)
+				if want_rv:
+					_spawn_parked_vehicle(holder, Vector3(xz.x, -0.45, xz.y), _rng.randf_range(-0.18, 0.18), true, Color("f0f2f6"), mat_win, mat_wheel)
+					placed_rvs += 1
+					flash_anchors.append(Vector3(xz.x, 3.2, xz.y))
+				elif placed_cars < 42:
+					var col: Color = car_cols[_rng.randi_range(0, car_cols.size() - 1)]
+					_spawn_parked_vehicle(holder, Vector3(xz.x, -0.45, xz.y), deg_to_rad(32.0 + _rng.randf_range(-6.0, 6.0)), false, col, mat_win, mat_wheel)
+					placed_cars += 1
+					if placed_cars % 8 == 0:
+						flash_anchors.append(Vector3(xz.x, 2.2, xz.y))
+			x += 18.0
+
+	# East & West lakeside clearings
+	for side_x in [-1.0, 1.0]:
+		for z in [-52.0, -28.0, -4.0, 22.0, 46.0]:
+			for off_x in [250.0, 282.0, 312.0]:
+				var xz := Vector2(side_x * off_x, z + _rng.randf_range(-3.0, 3.0))
+				if _is_clear_of_track(xz, 22.0) and not _in_daytona_lake(xz, 12.0):
+					if placed_rvs < 8 and off_x > 295.0:
+						_spawn_parked_vehicle(holder, Vector3(xz.x, -0.45, xz.y), PI * 0.5, true, Color("f0f2f6"), mat_win, mat_wheel)
+						placed_rvs += 1
+						flash_anchors.append(Vector3(xz.x, 3.2, xz.y))
+					elif placed_cars < 48:
+						var col: Color = car_cols[_rng.randi_range(0, car_cols.size() - 1)]
+						_spawn_parked_vehicle(holder, Vector3(xz.x, -0.45, xz.y), PI * 0.4 + _rng.randf_range(-0.15, 0.15), false, col, mat_win, mat_wheel)
+						placed_cars += 1
+
+	# 10 camera flashes from tailgating fans near parked cars/RVs
+	for fi in mini(10, flash_anchors.size()):
+		_add_camera_flash(holder, flash_anchors[fi], 0.10)
+
+
+func _build_boulder_mesh(seed_val: int, r_xz: float, height: float) -> ArrayMesh:
+	# Squat, broad, beveled granite rock boulder/mound (no pointy witch-hat spikes!)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var segs := 14
+	var ang_warp := PackedFloat32Array()
+	var ph1 := rng.randf_range(0.0, TAU)
+	var ph2 := rng.randf_range(0.0, TAU)
+	for k in segs:
+		var a := float(k) / float(segs) * TAU
+		ang_warp.append(0.88 + 0.18 * sin(a * 2.0 + ph1) + 0.10 * cos(a * 3.0 + ph2) + rng.randf_range(-0.07, 0.07))
+
+	var tier_r := [1.05, 0.90, 0.62, 0.30]
+	var tier_y := [0.0, 0.36, 0.78, 0.96]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: Array = []
+	for ti in tier_r.size():
+		var pts: Array[Vector3] = []
+		for k in segs:
+			var a := float(k) / float(segs) * TAU
+			var warp := ang_warp[k] * rng.randf_range(0.92, 1.08)
+			var y_j := rng.randf_range(-0.08, 0.10) * height if ti > 0 else 0.0
+			pts.append(Vector3(cos(a) * r_xz * float(tier_r[ti]) * warp, height * float(tier_y[ti]) + y_j, sin(a) * r_xz * float(tier_r[ti]) * warp))
+		rings.append(pts)
+
+	for ti in range(rings.size() - 1):
+		var r0: Array = rings[ti]
+		var r1: Array = rings[ti + 1]
+		var v0 := float(ti) * 0.45
+		var v1 := float(ti + 1) * 0.45
+		for k in segs:
+			var k1 := (k + 1) % segs
+			var a: Vector3 = r0[k]
+			var b: Vector3 = r0[k1]
+			var c: Vector3 = r1[k1]
+			var d: Vector3 = r1[k]
+			var u0 := float(k) / float(segs) * 2.6
+			var u1 := float(k + 1) / float(segs) * 2.6
+			var nrm := (b - a).cross(d - a).normalized()
+			var mid := (a + b + c + d) * 0.25
+			if nrm.dot(Vector3(mid.x, 0.25 * height, mid.z)) < 0.0:
+				nrm = -nrm
+			_add_quad(st, a, b, c, d, Vector2(u0, v1), Vector2(u1, v1), Vector2(u1, v0), Vector2(u0, v0), nrm)
+
+	var top_ring: Array = rings[rings.size() - 1]
+	var center := Vector3(rng.randf_range(-0.12, 0.12) * r_xz, height * 1.03, rng.randf_range(-0.12, 0.12) * r_xz)
+	for k in segs:
+		var k1 := (k + 1) % segs
+		var p0: Vector3 = top_ring[k]
+		var p1: Vector3 = top_ring[k1]
+		var nrm := (p1 - center).cross(p0 - center).normalized()
+		if nrm.y < 0.0:
+			nrm = -nrm
+		st.set_normal(nrm)
+		st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(center)
+		st.set_uv(Vector2(0.8, 0.2)); st.add_vertex(p1)
+		st.set_uv(Vector2(0.2, 0.2)); st.add_vertex(p0)
+
+	return st.commit()
+
+
+func _build_peak_mesh(seed_val: int, r_bot: float, height: float, tiers := 5) -> ArrayMesh:
+	# Broad, rugged granite alpine mountain massif with irregular ridge crest (no sharp pyramid cones!)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_val
+	var segs := 18
+	var ridge_ang := rng.randf_range(0.0, PI)
+	var ph1 := rng.randf_range(0.0, TAU)
+	var ph2 := rng.randf_range(0.0, TAU)
+	var ang_warp := PackedFloat32Array()
+	for k in segs:
+		var a := float(k) / float(segs) * TAU
+		# Elongated massif along ridge axis + organic shoulders
+		var elong := 1.0 + 0.34 * cos((a - ridge_ang) * 2.0)
+		var spur := 0.92 + 0.16 * sin(a * 3.0 + ph1) + 0.10 * cos(a * 5.0 + ph2)
+		ang_warp.append(elong * spur * rng.randf_range(0.92, 1.08))
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings: Array = []
+	for ti in tiers:
+		var t := float(ti) / float(tiers)
+		var y := t * height
+		# Broad flared alpine foothills rising into craggy shoulders rather than tapering linearly
+		var rad := r_bot * pow(1.0 - t * 0.78, 0.80)
+		var pts: Array[Vector3] = []
+		for k in segs:
+			var a := float(k) / float(segs) * TAU
+			var warp := ang_warp[k] * (1.0 if ti == 0 else rng.randf_range(0.88, 1.12))
+			var ridge_lift := 0.0
+			if ti >= 2:
+				ridge_lift = cos((a - ridge_ang) * 2.0) * (height * 0.08 * t) + rng.randf_range(-0.04, 0.06) * height
+			pts.append(Vector3(cos(a) * rad * warp, y + ridge_lift, sin(a) * rad * warp))
+		rings.append(pts)
+
+	for ti in range(tiers - 1):
+		var r0: Array = rings[ti]
+		var r1: Array = rings[ti + 1]
+		var v0 := float(ti) * 0.85
+		var v1 := float(ti + 1) * 0.85
+		for k in segs:
+			var k1 := (k + 1) % segs
+			var a: Vector3 = r0[k]
+			var b: Vector3 = r0[k1]
+			var c: Vector3 = r1[k1]
+			var d: Vector3 = r1[k]
+			var u0 := float(k) / float(segs) * 5.0
+			var u1 := float(k + 1) / float(segs) * 5.0
+			var nrm := (b - a).cross(d - a).normalized()
+			var mid := (a + b + c + d) * 0.25
+			if nrm.dot(Vector3(mid.x, 0.0, mid.z)) < 0.0:
+				nrm = -nrm
+			_add_quad(st, a, b, c, d, Vector2(u0, v1), Vector2(u1, v1), Vector2(u1, v0), Vector2(u0, v0), nrm)
+
+	# Craggy off-center ridge summit instead of centered cone point
+	var top_ring: Array = rings[tiers - 1]
+	var s_off := r_bot * 0.14
+	var summit := Vector3(cos(ridge_ang) * s_off, height + rng.randf_range(2.0, 6.5), sin(ridge_ang) * s_off)
+	for k in segs:
+		var k1 := (k + 1) % segs
+		var p0: Vector3 = top_ring[k]
+		var p1: Vector3 = top_ring[k1]
+		var nrm := (p1 - summit).cross(p0 - summit).normalized()
+		if nrm.y < 0.0:
+			nrm = -nrm
+		st.set_normal(nrm)
+		st.set_uv(Vector2(0.5, 0.1)); st.add_vertex(summit)
+		st.set_uv(Vector2(1.0, 0.9)); st.add_vertex(p1)
+		st.set_uv(Vector2(0.0, 0.9)); st.add_vertex(p0)
+
+	return st.commit()
+
+
+func _build_daytona_mountains() -> void:
+	var mat_gray_rock := StandardMaterial3D.new()
+	mat_gray_rock.albedo_texture = Game.tex("rock_gray.png", true)
+	mat_gray_rock.albedo_color = Color(0.92, 0.95, 1.0)
+	mat_gray_rock.roughness = 0.94
+	mat_gray_rock.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var mat_gray_far := StandardMaterial3D.new()
+	mat_gray_far.albedo_texture = Game.tex("rock_gray.png", true)
+	mat_gray_far.albedo_color = Color(0.76, 0.84, 0.93)
+	mat_gray_far.roughness = 0.98
+	mat_gray_far.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var peaks: Array[ArrayMesh] = [
+		_build_peak_mesh(401, 74.0, 88.0, 5),
+		_build_peak_mesh(419, 92.0, 118.0, 5),
+		_build_peak_mesh(433, 62.0, 74.0, 5),
+	]
+	const PEAK_R := [74.0, 92.0, 62.0]
+
+	# 26 mid-distance broad jagged gray mountain massifs strictly outside track clearance
+	var placed := 0
+	for i in 64:
+		if placed >= 26:
+			break
+		var s := float(i) / 64.0 * track.length
+		var d := track.sample(s)
+		var out_side := -track.pit_side
+		var p_idx := placed % peaks.size()
+		var sc_xz := _rng.randf_range(0.85, 1.35)
+		var sc_y := _rng.randf_range(0.80, 1.25)
+		var max_r := float(PEAK_R[p_idx]) * 1.76 * sc_xz + 28.0
+		var dist: float = float(d.width) + max_r + _rng.randf_range(16.0, 56.0)
+		var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+		var p: Vector3 = (d.pos as Vector3) + r_flat * (out_side * dist)
+		if not _is_clear_of_track(Vector2(p.x, p.z), max_r):
+			continue
+		p.y = -2.5
+		var mi := MeshInstance3D.new()
+		mi.mesh = peaks[p_idx]
+		mi.material_override = mat_gray_rock
+		mi.transform = Transform3D(
+			Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3(sc_xz, sc_y, sc_xz)),
+			p)
+		add_child(mi)
+		placed += 1
+
+	# 22 monumental alpine horizon massifs forming a distant continuous range with guaranteed track clearance
+	for i in 22:
+		var ang := float(i) / 22.0 * TAU + _rng.randf_range(-0.05, 0.05)
+		var p_idx := (i + 1) % peaks.size()
+		var sc_xz := _rng.randf_range(1.65, 2.35)
+		var h_target := _rng.randf_range(145.0, 255.0)
+		var base_h := 88.0 if p_idx == 0 else (118.0 if p_idx == 1 else 74.0)
+		var sc_y := h_target / base_h
+		var max_r := float(PEAK_R[p_idx]) * 1.76 * sc_xz + 28.0
+		var rad := _rng.randf_range(maxf(880.0, max_r + 600.0), maxf(1060.0, max_r + 740.0))
+		var p := Vector3(cos(ang) * rad, -2.5, sin(ang) * rad)
+		if not _is_clear_of_track(Vector2(p.x, p.z), max_r):
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = peaks[p_idx]
+		mi.material_override = mat_gray_far
+		mi.transform = Transform3D(
+			Basis.from_euler(Vector3(0.0, ang + _rng.randf_range(-0.4, 0.4), 0.0)).scaled(Vector3(sc_xz, sc_y, sc_xz)),
+			p)
+		add_child(mi)
+
+	# 38 rounded granite boulders/outcrops along outer pine slopes & lakeside shoreline
+	var boulder_meshes: Array[ArrayMesh] = [
+		_build_boulder_mesh(509, 6.2, 3.6),
+		_build_boulder_mesh(521, 5.2, 2.8),
+	]
+	var placed_b := 0
+	for _try in 260:
+		if placed_b >= 38:
+			break
+		var pos_xz := Vector2.ZERO
+		if placed_b < 22:
+			var s := _rng.randf_range(0.0, track.length)
+			var d := track.sample(s)
+			var out_side := -track.pit_side
+			var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+			var dist := float(d.width) + _rng.randf_range(22.0, 68.0)
+			var wp: Vector3 = (d.pos as Vector3) + r_flat * (out_side * dist)
+			pos_xz = Vector2(wp.x, wp.z)
+		else:
+			var ang := _rng.randf_range(0.0, TAU)
+			var r_l := _daytona_lake_radius_at(ang)
+			pos_xz = Vector2(cos(ang) * (r_l.x + _rng.randf_range(8.0, 15.0)), -22.0 + sin(ang) * (r_l.y + _rng.randf_range(8.0, 15.0)))
+		var sc_r := _rng.randf_range(0.65, 1.45)
+		var sc_h := _rng.randf_range(0.55, 1.05)
+		var max_r := 6.2 * 1.25 * sc_r
+		if not _is_clear_of_track(pos_xz, max_r + 8.0):
+			continue
+		if _in_daytona_lake(pos_xz, 5.0):
+			continue
+		var bmi := MeshInstance3D.new()
+		bmi.mesh = boulder_meshes[placed_b % 2]
+		bmi.material_override = mat_gray_rock
+		bmi.transform = Transform3D(
+			Basis.from_euler(Vector3(0.0, _rng.randf_range(0.0, TAU), 0.0)).scaled(Vector3(sc_r, sc_h, sc_r * _rng.randf_range(0.8, 1.25))),
+			Vector3(pos_xz.x, -1.35, pos_xz.y))
+		add_child(bmi)
+		placed_b += 1
+
+
+func _build_daytona_pines() -> void:
+	var t_tex := Game.tex("tree_pine.png", true)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = t_tex
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	mat.alpha_scissor_threshold = 0.45
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_FIXED_Y
+	var qm := QuadMesh.new()
+	qm.size = Vector2(9.6, 15.0)
+	var xfs: Array[Transform3D] = []
+
+	# ~185 dense outer rocky-slope pines framing the gray mountains
+	for _i in 185:
+		for _try in 20:
+			var s := _rng.randf_range(0.0, track.length)
+			var d := track.sample(s)
+			var out_side := -track.pit_side
+			var dist := float(d.width) + _rng.randf_range(16.0, 96.0)
+			var lat := out_side * dist
+			var r_flat := Vector3(d.right.x, 0.0, d.right.z).normalized()
+			var p: Vector3 = (d.pos as Vector3) + r_flat * lat
+			var xz := Vector2(p.x, p.z)
+			if not _is_clear_of_track(xz, 10.0) or _in_daytona_lake(xz, 6.0):
+				continue
+			var sc := _rng.randf_range(0.95, 1.85)
+			p.y = _ground_y_at(d, lat) + 7.5 * sc - 0.8
+			xfs.append(Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), p))
+			break
+
+	# ~95 infield framing pines (turns + lakeside perimeter, leaving south-center sightline open!)
+	for _i in 95:
+		for _try in 20:
+			var ang := _rng.randf_range(0.0, TAU)
+			# Keep south center frontstretch window mostly open so players see Lake Lloyd & parked cars!
+			if ang > 1.25 and ang < 1.90:
+				continue
+			var rl := _daytona_lake_radius_at(ang)
+			var dist_extra := _rng.randf_range(10.0, 95.0)
+			var px := cos(ang) * (rl.x + dist_extra)
+			var pz := -22.0 + sin(ang) * (rl.y + dist_extra)
+			var xz := Vector2(px, pz)
+			if not _is_clear_of_track(xz, 14.0) or _in_daytona_lake(xz, 6.0):
+				continue
+			# Don't hide the pit garage straight right in front of the start/finish line
+			if xz.y > 180.0 and absf(xz.x) < 160.0:
+				continue
+			var sc := _rng.randf_range(0.88, 1.55)
+			xfs.append(Transform3D(Basis.from_scale(Vector3(sc, sc, sc)), Vector3(px, -0.45 + 7.5 * sc - 0.8, pz)))
+			break
+
+	if xfs.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = qm
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	add_child(mmi)
+
+
 func _build_city_skyscrapers() -> void:
 	var mat_b := StandardMaterial3D.new()
 	mat_b.albedo_texture = Game.tex("building_night.png", true)
@@ -1438,6 +2067,13 @@ func _build_city_skyscrapers() -> void:
 		var b := Basis.from_euler(Vector3(0, _rng.randf_range(0, TAU), 0)).scaled(
 			Vector3(sc_xz, h_sc, sc_xz))
 		xfs.append(Transform3D(b, p))
+		# 3 camera flashes on the track-facing side of every skyscraper (outside rotated corner radius!)
+		var to_track := Vector3((d.pos as Vector3).x - p.x, 0.0, (d.pos as Vector3).z - p.z).normalized()
+		var tangent := Vector3(-to_track.z, 0.0, to_track.x)
+		for _fi in 3:
+			var h_y := _rng.randf_range(8.0, 56.0 * h_sc)
+			var p_flash := Vector3(p.x, h_y, p.z) + to_track * (17.8 * sc_xz) + tangent * _rng.randf_range(-9.0 * sc_xz, 9.0 * sc_xz)
+			_add_camera_flash(self, p_flash, 0.28)
 	if xfs.is_empty():
 		return
 	var mm := MultiMesh.new()
@@ -1545,13 +2181,22 @@ func update_scenery(delta: float, cam_pos: Vector3, celebrate := false, pit_urge
 		_pit_arrow_mat.emission = b_col
 		_pit_arrow_mat.emission_energy_multiplier = 0.45 if (pit_urgency == 0 and not pit_full) else b_energy * 0.45
 
-	# Lively crowd animation (bouncing cheer + camera flashes)
+	if _water_mat:
+		_water_mat.uv1_offset = Vector3(fmod(_time * 0.032, 1.0), sin(_time * 0.45) * 0.018, 0.0)
+
+	# Lively crowd animation (bouncing cheer + bright starburst camera flashes)
 	for cm in crowd_mats:
 		cm.uv1_offset.y = sin(_time * 6.5) * 0.035
 	for sp in _flash_sprites:
 		var ph: float = sp.get_meta("phase")
-		var v := sin(_time * 7.3 + ph * 3.1) * sin(_time * 13.7 + ph)
-		sp.modulate.a = clampf((v - 0.92) * 12.5, 0.0, 1.0)
+		var r1: float = sp.get_meta("r1", 7.3)
+		var r2: float = sp.get_meta("r2", 13.7)
+		var v := sin(_time * r1 + ph) * sin(_time * r2 + ph * 1.73)
+		var a := pow(clampf((v - 0.62) / 0.38, 0.0, 1.0), 1.45)
+		sp.visible = a > 0.03
+		if sp.visible:
+			sp.modulate = Color(1.0, 0.99, 0.94, a)
+			sp.scale = Vector3.ONE * lerpf(0.65, 1.42, a)
 
 	# Searchlights sweeping the night sky
 	for sl in searchlights:

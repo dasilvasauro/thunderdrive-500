@@ -568,9 +568,77 @@ def backdrop_night():
     return img, top
 
 
+def _alpine_ridge_profile(seed, base, peak_h, n_peaks):
+    r = rng(seed)
+    x = np.arange(W, dtype=np.float64)
+    prof = np.full(W, float(base))
+    side = np.zeros(W)
+    for _ in range(n_peaks):
+        c = r.uniform(0, W)
+        hw = r.uniform(70.0, 175.0)
+        h = peak_h * r.uniform(0.55, 1.08)
+        dx = (x - c + W / 2) % W - W / 2
+        a = np.abs(dx)
+        ridge = h * np.clip(1.0 - a / hw, 0.0, 1.0) ** 1.18
+        top = base - ridge
+        upd = top < prof
+        prof = np.where(upd, top, prof)
+        side = np.where(upd, dx / max(hw, 1.0), side)
+    prof += fbm1d(W, [42, 16, 6], seed + 7) * 14.0
+    return prof, side
+
+
+def backdrop_daytona():
+    top = hexc("#0a3288")
+    img = sky([
+        (0.00, top),
+        (0.18, hexc("#1a5ec8")),
+        (0.38, hexc("#3c8ee8")),
+        (0.60, hexc("#76befa")),
+        (0.82, hexc("#b6e0ff")),
+        (1.00, hexc("#e4f5ff")),
+    ], flat_rows=18)
+    img = sun_corona(img, 1520, 138, disc_r=20.0, col=(255, 250, 222), ray_col=(255, 238, 188), strength=0.95)
+    img = cirrus_streaks(img, 81, 30, 175, (240, 248, 255), 0.35)
+    img = detailed_clouds(img, 82, 235, 405,
+                          (255, 255, 255), (218, 232, 248), (118, 148, 192),
+                          coverage=0.56, amount=0.76)
+    img = detailed_clouds(img, 83, 128, 325,
+                          (255, 254, 248), (224, 236, 249), (86, 118, 168),
+                          coverage=0.44, amount=0.88)
+
+    # 3 layered jagged gray rocky alpine mountain ranges (NO city skyline!)
+    p1, s1 = _alpine_ridge_profile(84, 466, 118.0, 18)
+    img = rock_layer(img, p1, s1, 492, 85,
+                     [(0.0, hexc("#6f8096")), (0.5, hexc("#8ea0b5")), (1.0, hexc("#b6c6d8"))],
+                     hexc("#a8ceee"), 0.42, strata_scale=11.0)
+    p2, s2 = _alpine_ridge_profile(86, 476, 98.0, 20)
+    img = rock_layer(img, p2, s2, 500, 87,
+                     [(0.0, hexc("#464f5c")), (0.45, hexc("#6a7482")), (0.8, hexc("#939ead")), (1.0, hexc("#c8d1dc"))],
+                     hexc("#98bfe0"), 0.24, strata_scale=9.5)
+    p3, s3 = _alpine_ridge_profile(88, 488, 64.0, 24)
+    img = rock_layer(img, p3, s3, 510, 89,
+                     [(0.0, hexc("#2b313a")), (0.5, hexc("#47505c")), (0.85, hexc("#6e7886")), (1.0, hexc("#8c96a4"))],
+                     hexc("#7fa2be"), 0.10, strata_scale=7.5)
+
+    # Dense dark pine treeline framing the mountain base
+    img = pine_band(img, 90, 496, 20, 46, (18, 46, 24), (28, 72, 34), (58, 112, 52), step=(5, 10))
+    img = pine_band(img, 91, 506, 16, 36, (14, 38, 20), (24, 62, 30), (50, 96, 44), step=(4, 9))
+    top_blend = 1.0 - smoothstep(4.0, 34.0, yy())
+    img = lerp(img, top, top_blend)
+    return img, top
+
+
 def run():
-    for name, fn in [("backdrop_day.png", backdrop_day), ("backdrop_canyon.png", backdrop_canyon),
-                     ("backdrop_twilight.png", backdrop_twilight), ("backdrop_night.png", backdrop_night)]:
+    jobs = [
+        ("backdrop_day.png", backdrop_day),
+        ("backdrop_daytona.png", backdrop_daytona),
+        ("backdrop_canyon.png", backdrop_canyon),
+        ("backdrop_twilight.png", backdrop_twilight),
+    ]
+    if os.path.exists(os.path.join(OUT, "backdrop_night_src.jpg")):
+        jobs.append(("backdrop_night.png", backdrop_night))
+    for name, fn in jobs:
         img, top = fn()
         img = np.clip(img, 0, 255)
         img[0] = top
