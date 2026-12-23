@@ -960,6 +960,40 @@ SONGS = [
         ],
     ),
 
+    # 6b. Race 5 - Daytona Tri-Oval Arena Rock Anthem (F major, 168 BPM, 52 bars ~74.3s)
+    dict(
+        name='music_race5', bpm=168, spb=4, key='F', scale='major', seed=115, loop=True,
+        gtr_gain=10.0, lead_gain=16.0, kick_f=50, snare_f=190, rt60=1.5, solo_range=(65, 89),
+        desc='Daytona Tri-Oval triumphant Sega-style arena rock anthem (F major, 168 BPM)',
+        sections=[
+            dict(name='intro', bars=4, chords=['F', 'C', 'Dm', 'Bb'],
+                 gtr='O...O.O.O...O.O.', drums='hits', pad=True, arp=True,
+                 lead=mel('F5:4 A5:4 C6:4 F6:4 | ^E6:6 C6:2 G5:8 | D6:4 F6:4 A6:4 F6:4 | ^D6:12 r:4')),
+            dict(name='verse1', bars=8, chords=['F', 'F', 'Bb', 'C', 'Dm', 'C', 'Bb', 'C'],
+                 gtr='O.M.O.M.M.m.O.m.', drums='punk',
+                 lead=mel('F5:2 A5:2 C6:4 F6:4 C6:4 | D6:2 C6:2 A5:4 F5:8 | Bb5:4 D6:4 F6:4 D6:4 | E6:8 C6:8 '
+                          '| D6:4 F6:4 A6:4 F6:4 | G6:4 E6:4 C6:4 E6:4 | D6:4 Bb5:4 F6:4 D6:4 | ^E6:12 r:4')),
+            dict(name='chorus1', bars=8, chords=['F', 'C', 'Dm', 'Bb', 'F', 'C', 'Bb', 'C'],
+                 gtr='P...P.P.P...P.P.', drums='chorus', pad=True,
+                 lead=mel('^F6:6 C6:2 A5:4 C6:4 | G6:6 E6:2 C6:8 | F6:4 D6:4 A5:4 D6:4 | ^D6:8 Bb5:8 '
+                          '| A6:6 F6:2 C6:4 F6:4 | G6:6 E6:2 C6:8 | F6:4 D6:4 Bb5:4 F6:4 | ^G6:12 r:4')),
+            dict(name='verse2', bars=8, chords=['Dm', 'Bb', 'F', 'C', 'Dm', 'Bb', 'Gm', 'C'],
+                 gtr='M.m.O.m.M.m.O.m.', drums='rock2', arp=True,
+                 lead=mel('A5:4 F5:4 D6:4 A5:4 | Bb5:4 D6:4 F6:4 D6:4 | C6:4 F6:4 A6:4 F6:4 | G6:8 E6:8 '
+                          '| D6:4 F6:4 A6:4 F6:4 | D6:4 Bb5:4 F6:4 D6:4 | G6:4 D6:4 Bb5:4 D6:4 | ^E6:12 r:4')),
+            dict(name='solo', bars=8, chords=['F', 'C', 'Dm', 'Bb', 'F', 'C', 'Bb', 'C'],
+                 gtr='O.M.O.M.O.M.O.M.', drums='double', arp=True, lead='solo'),
+            dict(name='chorus2', bars=8, chords=['F', 'C', 'Dm', 'Bb', 'F', 'C', 'Bb', 'C'],
+                 gtr='P...P.P.P...P.P.', drums='chorus', pad=True, bigfill=True,
+                 lead=mel('^F6:6 C6:2 A5:4 C6:4 | G6:6 E6:2 C6:8 | A6:4 F6:4 D6:4 F6:4 | ^F6:8 D6:8 '
+                          '| A6:6 F6:2 C6:4 F6:4 | G6:6 E6:2 C6:8 | Bb6:4 A6:4 F6:4 D6:4 | ^C7:12 r:4')),
+            dict(name='tag', bars=8, chords=['F', 'Bb', 'C', 'F', 'Dm', 'Bb', 'C', 'F'],
+                 gtr='O...O.O.O...O.O.', drums='rock', pad=True,
+                 lead=mel('F6:4 C6:4 A5:4 C6:4 | Bb5:4 D6:4 F6:8 | G6:4 E6:4 C6:4 E6:4 | A6:8 F6:8 '
+                          '| F6:4 D6:4 A5:4 D6:4 | Bb5:4 D6:4 F6:4 D6:4 | E6:4 G6:4 C6:4 E6:4 | ^F6:12 r:4')),
+        ],
+    ),
+
     # 7. Results - Triumphant Victory Groove (G major, 144 BPM, 16 bars ~26.7s)
     dict(
         name='music_results', bpm=144, spb=4, key='G', scale='major', seed=107, loop=True,

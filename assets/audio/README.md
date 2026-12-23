@@ -16,6 +16,7 @@ All audio assets are procedurally synthesized offline by `tools/audio/gen_audio.
 | `music_race2.ogg` | 74.81s | Stereo | Yes | 1366.9 KB | Canyon road course, heavy minor galloping hard rock (E minor, 154 BPM) |
 | `music_race3.ogg` | 78.00s | Stereo | Yes | 1437.6 KB | Night neon city driving minor synth-rock with pads & arps (C minor, 160 BPM) |
 | `music_race4.ogg` | 76.10s | Stereo | Yes | 1379.8 KB | Twilight superspeedway fast shuffle/boogie hard rock (A blues, 164 BPM, 12/8) |
+| `music_race5.ogg` | 74.29s | Stereo | Yes | 1346.2 KB | Daytona Tri-Oval triumphant Sega-style arena rock anthem (F major, 168 BPM) |
 | `music_results.ogg` | 26.67s | Stereo | Yes | 486.1 KB | Triumphant victory groove for race results (G major, 144 BPM) |
 | `jingle_finish.ogg` | 4.18s | Stereo | No | 85.2 KB | Checkered-flag victory fanfare one-shot |
 | `jingle_gameover.ogg` | 4.63s | Stereo | No | 91.3 KB | Classic arcade rock game over sting one-shot |
@@ -89,4 +90,4 @@ All audio assets are procedurally synthesized offline by `tools/audio/gen_audio.
 | `vo_slipstream.ogg` | 1.11s | Mono | No | 12.4 KB | Announcer: "Slipstream!" |
 | `vo_rival.ogg` | 2.72s | Mono | No | 23.6 KB | Announcer: "Watch out! Rival approaching!" |
 
-**Total**: 68 files, 8.88 MB
+**Total**: 69 files, 10.20 MB

@@ -2,7 +2,7 @@ extends Node
 ## Music (with crossfade), one-shot SFX pool and announcer voice.
 
 const LOOPS := [
-	"music_title", "music_select", "music_race1", "music_race2", "music_race3", "music_race4",
+	"music_title", "music_select", "music_race1", "music_race2", "music_race3", "music_race4", "music_race5",
 	"music_results", "engine_low", "engine_high", "engine_ai", "tire_screech", "curb_rumble",
 	"wind", "scrape_loop", "offroad_loop", "crowd_loop", "slipstream",
 ]

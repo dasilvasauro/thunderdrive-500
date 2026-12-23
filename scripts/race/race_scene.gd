@@ -58,8 +58,15 @@ var _flare_tex: Texture2D
 var _scrape_spark_cd := 0.0
 var _minimap_pts: PackedVector2Array
 var _sunrays_mat: ShaderMaterial
+const MAX_PIT_CARS := 3
+
 var _pit_alert_lap := -1
 var _pit_urgency := 0
+var _pit_slots: Array = [null, null, null]
+var _ai_pit_entry_cd := 0.0
+var _pit_reject_cd := 0.0
+var _song_title := ""
+var _song_timer := 0.0
 
 # Demo / Attract Mode director state
 var _demo_t := 0.0
@@ -71,6 +78,53 @@ var _demo_overlay: Control = null
 var _demo_cam_lbl: Label = null
 var _demo_cta_btn: Control = null
 var _demo_pulse := 0.0
+
+
+func get_pit_count() -> int:
+	var cnt := 0
+	for sl in _pit_slots:
+		if sl != null and is_instance_valid(sl) and not (sl as CarController).destroyed:
+			cnt += 1
+	return cnt
+
+
+func is_pit_full() -> bool:
+	return get_pit_count() >= MAX_PIT_CARS
+
+
+func request_pit_slot(car: CarController) -> int:
+	if car == null:
+		return -1
+	for i in MAX_PIT_CARS:
+		if _pit_slots[i] == car:
+			return i
+	var is_human := car.is_player and not car.is_cpu_demo
+	if (not is_human) and _ai_pit_entry_cd > 0.0:
+		return -1
+	var order: Array = [1, 0, 2] if is_human else [0, 2, 1]
+	for idx in order:
+		var occ = _pit_slots[idx]
+		if occ == null or not is_instance_valid(occ) or (occ as CarController).destroyed:
+			_pit_slots[idx] = car
+			if not is_human:
+				_ai_pit_entry_cd = 1.6
+			return idx
+	return -1
+
+
+func release_pit_slot(car: CarController) -> void:
+	for i in MAX_PIT_CARS:
+		if _pit_slots[i] == car:
+			_pit_slots[i] = null
+
+
+func notify_pit_full_reject() -> void:
+	if _pit_reject_cd <= 0.0:
+		_pit_reject_cd = 1.8
+		Audio.sfx("ui_tick", 0.0, 0.72)
+		Haptics.crash(0.35)
+		if hud:
+			hud.show_banner("BOX CHEIO (%d/%d)!" % [MAX_PIT_CARS, MAX_PIT_CARS], "SIGA NA PISTA!", Color(1.0, 0.22, 0.16), 1.4)
 
 
 func _ready() -> void:
@@ -109,6 +163,8 @@ func _ready() -> void:
 	var grid_size := int(rules.grid_size)
 	total_laps = int(rules.laps)
 	arcade_timer = float(track.def.start_time) * CarsData.DIFF_TIME[Game.difficulty()] if bool(rules.timer_enabled) else 999.0
+	_song_title = str(track.def.get("song_title", ""))
+	_song_timer = 4.5 if (not demo_mode and _song_title != "") else 0.0
 
 	# 3. Spawn unique-livery spread-out grid
 	_spawn_grid(grid_size, player_liv)
@@ -152,7 +208,11 @@ func _ready() -> void:
 	hud.show_fuel = bool(rules.fuel_enabled)
 	hud.show_damage = bool(rules.damage_enabled)
 	hud.is_elimination = bool(rules.elimination)
-	if Game.mode == Game.Mode.ENDURANCE:
+	hud.song_title = _song_title
+	hud.song_timer = _song_timer
+	if Game.mode == Game.Mode.ARCADE:
+		hud.mode_title = "ARCADE • FASE %d/%d" % [Game.track_index + 1, TrackData.TRACKS.size()]
+	elif Game.mode == Game.Mode.ENDURANCE:
 		hud.mode_title = "ENDURANCE 100"
 	elif Game.mode == Game.Mode.CUSTOM:
 		hud.mode_title = "PERSONALIZADO"
@@ -204,18 +264,19 @@ func _spawn_grid(grid_size: int, player_liv: Dictionary) -> void:
 		if not rival_slots.has(sl) and sl != player_slot:
 			rival_slots[sl] = ri
 
-	var lead_s := 180.0 if demo_mode else -115.0
+	var lead_s := 180.0 if demo_mode else -60.0
 	var base_hw := float(track.sample(lead_s).width)
-	var lanes: Array = [-5.4, 0.0, 5.4] if base_hw >= 13.5 else [-4.4, 4.4]
+	var lanes: Array = [-7.6, 0.0, 7.6] if base_hw >= 13.5 else [-5.8, 5.8]
 	var name_idx := 0
 	for slot in grid_size:
 		var row := slot / lanes.size()
 		var col := slot % lanes.size()
-		var start_s := lead_s - float(row) * 15.0 - float(col) * 4.5
+		var start_s := lead_s - float(row) * 24.0 - float(col) * 6.5 + _rng.randf_range(-5.0, 5.0)
 		var start_lat := float(lanes[col])
 		var gfrac := float(slot) / float(maxi(1, grid_size - 1))
 
 		var car := CarController.new()
+		car.pit_manager = self
 		if demo_mode:
 			car.is_cpu_demo = true
 		if slot == player_slot:
@@ -369,6 +430,17 @@ func _process(delta: float) -> void:
 
 	var dt := minf(delta, 0.05)
 
+	if _ai_pit_entry_cd > 0.0:
+		_ai_pit_entry_cd = maxf(0.0, _ai_pit_entry_cd - dt)
+	if _pit_reject_cd > 0.0:
+		_pit_reject_cd = maxf(0.0, _pit_reject_cd - dt)
+	if _song_timer > 0.0:
+		_song_timer = maxf(0.0, _song_timer - dt)
+	for psi in MAX_PIT_CARS:
+		var occ = _pit_slots[psi]
+		if occ != null and (not is_instance_valid(occ) or not (occ as CarController).in_pit or (occ as CarController).destroyed):
+			_pit_slots[psi] = null
+
 	# 1. Rolling start countdown (3 - 2 - 1 - BANDEIRA VERDE!)
 	if not _started and not demo_mode:
 		_rolling_t -= dt
@@ -417,9 +489,13 @@ func _process(delta: float) -> void:
 	if _started:
 		_resolve_car_collisions()
 
-	# 3b. Check car destruction trigger (Endurance default ON, or Custom / Settings ON)
-	if (not demo_mode) and (not _ended) and bool(rules.get("destruction_enabled", false)) and player.body_health <= 0.001 and not player.destroyed:
-		_trigger_car_destruction(player)
+	# 3b. Check car destruction trigger for ALL cars (player & AI!)
+	if (not demo_mode) and bool(rules.get("destruction_enabled", false)):
+		for c in cars:
+			if (not c.destroyed) and c.body_health <= 0.001:
+				if c.is_player and _ended:
+					continue
+				_trigger_car_destruction(c)
 
 	# 4. Race timer, laps, checkpoints & mode rules
 	if not demo_mode:
@@ -447,7 +523,7 @@ func _process(delta: float) -> void:
 	_update_camera(dt)
 	if not demo_mode:
 		_update_hud()
-	builder.update_scenery(dt, cam.global_position, _ended and not player.destroyed, _pit_urgency)
+	builder.update_scenery(dt, cam.global_position, _ended and not player.destroyed, _pit_urgency, is_pit_full())
 
 
 func _resolve_car_collisions() -> void:
@@ -509,17 +585,17 @@ func _resolve_car_collisions() -> void:
 					_pair_hit_cd[pair_key] = 0.22
 
 					var impact := clampf((absf(dv) + closing_lat * 1.4 + absf(push_lat) * 3.0) / 20.0, 0.15, 1.0)
+					if not demo_mode:
+						var zone_a := "right" if b.lat >= a.lat else "left"
+						var zone_b := "left" if b.lat >= a.lat else "right"
+						if absf(ds) > 2.4:
+							zone_a = "front" if ds > 0.0 else "rear"
+							zone_b = "rear" if ds > 0.0 else "front"
+						a.apply_zone_damage(zone_a, impact * (0.015 if a.is_player else 0.022))
+						b.apply_zone_damage(zone_b, impact * (0.015 if b.is_player else 0.022))
+
 					if (not demo_mode) and (a.is_player or b.is_player):
 						var other := b if a.is_player else a
-						var p_ds := other.s - player.s
-						if p_ds < -track.length * 0.5:
-							p_ds += track.length
-						elif p_ds > track.length * 0.5:
-							p_ds -= track.length
-						var zone := "right" if other.lat >= player.lat else "left"
-						if absf(p_ds) > 2.4:
-							zone = "front" if p_ds > 0.0 else "rear"
-						player.apply_zone_damage(zone, impact * 0.014)
 						_cam_shake = maxf(_cam_shake, impact * 0.60)
 						Audio.sfx("crash_heavy" if impact > 0.62 else "crash_light", -2.0, randf_range(0.9, 1.15))
 						Haptics.bump(impact)
@@ -558,6 +634,7 @@ func _make_puff_tex(inner: Color, mid: Color, outer: Color) -> ImageTexture:
 
 
 func _trigger_car_destruction(car: CarController) -> void:
+	release_pit_slot(car)
 	car.destroyed = true
 	car.eliminated = true
 	car.body_health = 0.0
@@ -568,19 +645,32 @@ func _trigger_car_destruction(car: CarController) -> void:
 	car.stop_audio()
 	if car.visual:
 		car.visual.visible = false
-	_wreck_pos = car.global_position
-	_wreck_fwd = -car.global_transform.basis.z
-	var gy := _wreck_pos.y + 0.08
-
-	Audio.sfx("firework_boom", 2.0, 0.55)
-	Audio.sfx("crash_heavy", 1.5, 0.70)
-	Audio.sfx("backfire", 0.0, 0.62)
-	Audio.sfx("eliminated", -1.0, 0.85)
-	Haptics.crash(1.0)
-	_cam_shake = 2.2
+	var exp_pos := car.global_position
+	var exp_fwd := -car.global_transform.basis.z
+	var gy := exp_pos.y + 0.08
+	var is_human := car.is_player and not car.is_cpu_demo
+	if is_human:
+		_wreck_pos = exp_pos
+		_wreck_fwd = exp_fwd
+		Audio.sfx("firework_boom", 2.0, 0.55)
+		Audio.sfx("crash_heavy", 1.5, 0.70)
+		Audio.sfx("backfire", 0.0, 0.62)
+		Audio.sfx("eliminated", -1.0, 0.85)
+		Haptics.crash(1.0)
+		_cam_shake = 2.2
+	else:
+		var dist := player.global_position.distance_to(exp_pos) if player else 999.0
+		var attn := clampf(1.0 - dist / 240.0, 0.0, 1.0)
+		if attn > 0.08:
+			var db_off := lerpf(-18.0, 0.0, attn)
+			Audio.sfx("firework_boom", db_off, 0.62)
+			Audio.sfx("crash_heavy", db_off - 2.0, 0.75)
+			_cam_shake = maxf(_cam_shake, attn * 1.15)
+			if attn > 0.45:
+				Haptics.crash(attn * 0.55)
 
 	# 1. Molten spark geyser upward & outward
-	_spawn_sparks(_wreck_pos + Vector3(0, 0.7, 0), 55, _wreck_fwd * (car.speed * 0.25), Vector3.UP, 1.0, gy)
+	_spawn_sparks(exp_pos + Vector3(0, 0.7, 0), 55, exp_fwd * (car.speed * 0.25), Vector3.UP, 1.0, gy)
 
 	# 2. Soft billboarded radial fireball puffs (vivid yellow -> fiery orange -> crimson edge!)
 	var fire_tex := _make_puff_tex(
@@ -607,13 +697,13 @@ func _trigger_car_destruction(car: CarController) -> void:
 		var ang := (TAU / 14.0) * float(k) + _rng.randf_range(-0.2, 0.2)
 		var out_spd := _rng.randf_range(4.5, 15.0) if k > 2 else _rng.randf_range(0.5, 3.0)
 		var up_spd := _rng.randf_range(6.0, 16.5)
-		mi.position = _wreck_pos + Vector3(cos(ang) * 0.8, _rng.randf_range(0.6, 1.6), sin(ang) * 0.8)
+		mi.position = exp_pos + Vector3(cos(ang) * 0.8, _rng.randf_range(0.6, 1.6), sin(ang) * 0.8)
 		add_child(mi)
 		var life := _rng.randf_range(0.75, 1.45)
 		_fireballs.append({
 			"mi": mi,
 			"mat": mat,
-			"vel": _wreck_fwd * (car.speed * 0.12) + Vector3(cos(ang) * out_spd, up_spd, sin(ang) * out_spd),
+			"vel": exp_fwd * (car.speed * 0.12) + Vector3(cos(ang) * out_spd, up_spd, sin(ang) * out_spd),
 			"life": life,
 			"max_life": life,
 			"start_s": _rng.randf_range(2.0, 3.4),
@@ -634,13 +724,13 @@ func _trigger_car_destruction(car: CarController) -> void:
 		mi.material_override = mat
 		var ang := (TAU / 12.0) * float(k) + _rng.randf_range(-0.25, 0.25)
 		var out_spd := _rng.randf_range(3.0, 10.5)
-		mi.position = _wreck_pos + Vector3(cos(ang) * 1.1, _rng.randf_range(1.2, 2.8), sin(ang) * 1.1)
+		mi.position = exp_pos + Vector3(cos(ang) * 1.1, _rng.randf_range(1.2, 2.8), sin(ang) * 1.1)
 		add_child(mi)
 		var life := _rng.randf_range(1.8, 3.2)
 		_fireballs.append({
 			"mi": mi,
 			"mat": mat,
-			"vel": _wreck_fwd * (car.speed * 0.08) + Vector3(cos(ang) * out_spd, _rng.randf_range(7.0, 14.5), sin(ang) * out_spd),
+			"vel": exp_fwd * (car.speed * 0.08) + Vector3(cos(ang) * out_spd, _rng.randf_range(7.0, 14.5), sin(ang) * out_spd),
 			"life": life,
 			"max_life": life,
 			"start_s": _rng.randf_range(2.8, 4.2),
@@ -662,7 +752,7 @@ func _trigger_car_destruction(car: CarController) -> void:
 		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		rmat.albedo_color = Color(1.0, 0.56, 0.12, 0.90) if k == 0 else Color(1.0, 0.88, 0.35, 0.82)
 		ring.material_override = rmat
-		ring.position = _wreck_pos + Vector3(0, 0.25 + float(k) * 0.65, 0)
+		ring.position = exp_pos + Vector3(0, 0.25 + float(k) * 0.65, 0)
 		add_child(ring)
 		var rlife := 0.65 + float(k) * 0.28
 		_shockwaves.append({"mi": ring, "mat": rmat, "life": rlife, "max_life": rlife})
@@ -719,14 +809,14 @@ func _trigger_car_destruction(car: CarController) -> void:
 				pmat.emission = Color("ff4808")
 				pmat.emission_energy_multiplier = 2.4
 		pmi.material_override = pmat
-		pmi.position = _wreck_pos + cb * (ps[3] as Vector3)
+		pmi.position = exp_pos + cb * (ps[3] as Vector3)
 		pmi.rotation = Vector3(_rng.randf_range(0, TAU), _rng.randf_range(0, TAU), _rng.randf_range(0, TAU))
 		add_child(pmi)
 		var ang := (TAU / float(part_specs.size())) * float(p_i) + _rng.randf_range(-0.18, 0.18)
 		p_i += 1
 		var rad_spd := _rng.randf_range(9.5, 19.5)
 		var up_spd := _rng.randf_range(11.0, 22.0)
-		var pvel := _wreck_fwd * (car.speed * _rng.randf_range(0.18, 0.42)) + Vector3(cos(ang) * rad_spd, up_spd, sin(ang) * rad_spd)
+		var pvel := exp_fwd * (car.speed * _rng.randf_range(0.18, 0.42)) + Vector3(cos(ang) * rad_spd, up_spd, sin(ang) * rad_spd)
 		var rvel := Vector3(_rng.randf_range(-12.0, 12.0), _rng.randf_range(-12.0, 12.0), _rng.randf_range(-12.0, 12.0))
 		_debris.append({
 			"node": pmi,
@@ -738,8 +828,11 @@ func _trigger_car_destruction(car: CarController) -> void:
 			"bounced": false,
 		})
 
-	_trigger_end(false, "CARRO DESTRUÍDO!")
-	_end_delay = 4.2
+	if is_human:
+		_trigger_end(false, "CARRO DESTRUÍDO!")
+		_end_delay = 4.2
+	elif hud:
+		hud.show_banner("EXPLOSÃO NA PISTA!", car.driver_name + " DESTRUÍDO!", Color(1.0, 0.36, 0.10), 2.2)
 
 
 func _update_explosion_fx(dt: float) -> void:
@@ -859,6 +952,12 @@ func _update_race_progress(dt: float) -> void:
 					_trigger_end(true, "ÚLTIMO SOBREVIVENTE!")
 					return
 
+		if bool(rules.timer_enabled) and player.lap <= total_laps:
+			var lap_bonus := float(track.def.cp_time) * float(CarsData.DIFF_TIME[Game.difficulty()])
+			arcade_timer = minf(55.0, arcade_timer + lap_bonus)
+			Audio.sfx("time_extend", 0.0)
+			Audio.voice("vo_time_extended")
+
 		if player.lap > total_laps:
 			player.lap = total_laps
 			_trigger_end(true, "BANDEIRA QUADRICULADA!")
@@ -886,7 +985,7 @@ func _update_race_progress(dt: float) -> void:
 			if lap_s >= cp_s:
 				_next_cp_idx += 1
 				var bonus := float(track.def.cp_time) * float(CarsData.DIFF_TIME[Game.difficulty()])
-				arcade_timer += bonus
+				arcade_timer = minf(55.0, arcade_timer + bonus)
 				Audio.sfx("time_extend", 0.0)
 				Audio.voice("vo_time_extended")
 				hud.show_banner("TEMPO ESTENDIDO!", "+%d SEG" % int(bonus), Color(0.2, 1.0, 0.4), 1.6)
@@ -911,6 +1010,22 @@ func _trigger_end(won_finish: bool, headline: String) -> void:
 		Audio.voice("vo_time_over" if headline == "TEMPO ESGOTADO!" else "vo_game_over")
 		hud.show_banner(headline, "TENTE NOVAMENTE!", Color(1.0, 0.2, 0.15), 3.4)
 
+	var is_arc := (Game.mode == Game.Mode.ARCADE)
+	var total_stages := TrackData.TRACKS.size()
+	var stage_num := Game.track_index + 1
+	var has_next_stage := false
+	var arcade_champion := false
+	if is_arc and won_finish:
+		Game.arcade_stages_cleared = maxi(Game.arcade_stages_cleared, stage_num)
+		Game.arcade_total_time += race_time
+		Game.submit_arcade_stage(stage_num)
+		if Game.track_index < total_stages - 1:
+			has_next_stage = true
+		else:
+			arcade_champion = true
+	elif is_arc and not won_finish:
+		Game.submit_arcade_stage(Game.arcade_stages_cleared)
+
 	Game.last_result = {
 		"completed": won_finish,
 		"headline": headline,
@@ -920,6 +1035,11 @@ func _trigger_end(won_finish: bool, headline: String) -> void:
 		"best_lap": best_lap_time,
 		"track_index": Game.track_index,
 		"mode": Game.mode,
+		"has_next_stage": has_next_stage,
+		"arcade_champion": arcade_champion,
+		"stage_num": stage_num,
+		"total_stages": total_stages,
+		"arcade_total_time": Game.arcade_total_time,
 	}
 
 
@@ -1241,6 +1361,13 @@ func _update_hud() -> void:
 	hud.drift_boost = player.drift_boost_t > 0.0
 	hud.in_pit = player.in_pit
 	hud.pit_progress = clampf(player.pit_timer / 2.2, 0.0, 1.0) if player.pit_state == 2 else (1.0 if player.pit_state == 3 else 0.0)
+	hud.song_title = _song_title
+	hud.song_timer = _song_timer
+	var pit_cnt := get_pit_count()
+	var pit_full_now := (pit_cnt >= MAX_PIT_CARS)
+	hud.pit_count = pit_cnt
+	hud.pit_max = MAX_PIT_CARS
+	hud.pit_full = pit_full_now
 
 	var pit_on := bool(rules.get("pit_enabled", true))
 	var dmg_on := bool(rules.get("damage_enabled", true))
@@ -1275,12 +1402,13 @@ func _update_hud() -> void:
 		hud.pit_reason = p_reason
 		hud.pit_dist_m = maxf(0.0, app_d)
 		hud.pit_in_mouth = in_mouth
-		hud.pit_hint = (not player.in_pit) and (_pit_urgency >= 1) and (in_mouth or (app_d > 0.0 and app_d < 340.0))
+		hud.pit_hint = (not player.in_pit) and (_pit_urgency >= 1 or pit_full_now) and (in_mouth or (app_d > 0.0 and app_d < 340.0))
 
 		var marker_s := track.wrap_s(track.pit_start + 12.0)
 		var d_pe := track.sample(marker_s)
 		var pit_wp := track.to_world(marker_s, track.pit_side * (float(d_pe.width) + 3.2), 3.2)
-		if (not player.in_pit) and _pit_urgency >= 1 and (in_mouth or (app_d > 0.0 and app_d < 420.0)) and not cam.is_position_behind(pit_wp):
+		var show_marker := (_pit_urgency >= 1 and (in_mouth or (app_d > 0.0 and app_d < 420.0))) or (pit_full_now and (in_mouth or (app_d > 0.0 and app_d < 320.0)))
+		if (not player.in_pit) and show_marker and not cam.is_position_behind(pit_wp):
 			hud.pit_marker_visible = true
 			hud.pit_marker_pos = cam.unproject_position(pit_wp)
 		else:

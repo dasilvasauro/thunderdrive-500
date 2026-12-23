@@ -62,9 +62,9 @@ const DRIVER_NAMES := [
 	"S.HAYES", "M.QUINN", "P.ROCHA", "C.LOWE", "H.GRANT", "N.BOYD", "G.FOX", "A.WOLFE",
 ]
 
-const DIFF_PACE := [0.925, 0.995, 1.040, 1.080]
+const DIFF_PACE := [0.93, 1.015, 1.065, 1.115]
 const DIFF_AGGR := [0.35, 0.65, 0.9, 1.0]
-const DIFF_TIME := [1.3, 1.0, 0.9, 0.82]
+const DIFF_TIME := [1.18, 1.00, 0.92, 0.85]
 
 
 static func livery_from_array(a: Array, is_rival := false) -> Dictionary:

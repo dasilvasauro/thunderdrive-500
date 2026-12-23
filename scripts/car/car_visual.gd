@@ -21,7 +21,13 @@ var brake_mat: StandardMaterial3D
 var flame_mesh: MeshInstance3D
 var smoke_left: Sprite3D
 var smoke_right: Sprite3D
+var dmg_smoke: Sprite3D
+var dmg_fire: Sprite3D
+var _dmg_fire_mat: StandardMaterial3D
 var rival_label: Label3D
+var ai_status_lbl: Label3D
+var show_ai_status := true
+var _fx_t := 0.0
 
 
 static func _ensure_assets() -> void:
@@ -218,12 +224,54 @@ func build(_model_id: int, livery: Dictionary, rival_name := "") -> void:
 		rival_label.outline_modulate = Color(0.68, 0.0, 0.0)
 		rival_label.outline_size = 8
 		rival_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		rival_label.position = Vector3(0, 2.15, 0)
+		rival_label.position = Vector3(0, 2.38, 0)
 		add_child(rival_label)
+
+	# 10. Damage smoke & hood fire sprites (shared across player & AI cars!)
+	dmg_smoke = Sprite3D.new()
+	dmg_smoke.texture = smoke_tex
+	dmg_smoke.pixel_size = 0.044
+	dmg_smoke.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	dmg_smoke.modulate = Color(0.75, 0.75, 0.78, 0.0)
+	dmg_smoke.position = Vector3(0.0, 0.96, -1.55)
+	dmg_smoke.visible = false
+	add_child(dmg_smoke)
+
+	dmg_fire = Sprite3D.new()
+	var flare_tex := Game.tex("flare.png")
+	dmg_fire.texture = flare_tex
+	dmg_fire.pixel_size = 0.036
+	dmg_fire.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_dmg_fire_mat = StandardMaterial3D.new()
+	_dmg_fire_mat.albedo_texture = flare_tex
+	_dmg_fire_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_dmg_fire_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_dmg_fire_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_dmg_fire_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_dmg_fire_mat.albedo_color = Color(1.0, 0.56, 0.12, 0.90)
+	dmg_fire.material_override = _dmg_fire_mat
+	dmg_fire.position = Vector3(0.0, 0.92, -1.68)
+	dmg_fire.visible = false
+	add_child(dmg_fire)
+
+	# 11. Floating AI damage / pit indicator tag (positioned cleanly below rival_label)
+	ai_status_lbl = Label3D.new()
+	ai_status_lbl.text = ""
+	ai_status_lbl.font = Game.arcade_font if Game.arcade_font else Game.pixel_font
+	ai_status_lbl.font_size = 28
+	ai_status_lbl.pixel_size = 0.011
+	ai_status_lbl.outline_modulate = Color(0.04, 0.04, 0.08)
+	ai_status_lbl.outline_size = 7
+	ai_status_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	ai_status_lbl.position = Vector3(0.0, 1.66, 0.0)
+	ai_status_lbl.visible = false
+	add_child(ai_status_lbl)
 
 
 func update_visual(delta: float, speed: float, steer: float, braking: bool, drift_amt: float,
-		roll: float, pitch: float, lift_y: float, backfire_t: float) -> void:
+		roll: float, pitch: float, lift_y: float, backfire_t: float,
+		body_hp := 1.0, tire_hp := 1.0, pit_tag := "") -> void:
+	_fx_t += delta
 	for w in wheels:
 		w.rotation.x -= speed * delta / 0.36
 	for fw in front_wheels:
@@ -242,6 +290,55 @@ func update_visual(delta: float, speed: float, steer: float, braking: bool, drif
 	if smoke_right:
 		smoke_right.modulate.a = sa
 		smoke_right.scale = Vector3.ONE * (0.8 + drift_amt * 1.1)
+
+	# Engine smoke (gray -> thick dark charcoal) & flickering hood fire when heavily damaged
+	if dmg_smoke:
+		if body_hp < 0.68:
+			dmg_smoke.visible = true
+			var sev := clampf((0.68 - body_hp) / 0.55, 0.0, 1.0)
+			var is_dark := body_hp < 0.38
+			var base_g := 0.14 if is_dark else lerpf(0.76, 0.28, sev)
+			var a := lerpf(0.28, 0.86, sev)
+			var sway := sin(_fx_t * 9.0) * 0.14
+			dmg_smoke.position = Vector3(sway, 0.96 + sev * 0.42 + fmod(_fx_t * 0.6, 0.22), -1.52 + sev * 0.20)
+			dmg_smoke.scale = Vector3.ONE * (0.72 + sev * 1.15 + sin(_fx_t * 11.0) * 0.08)
+			dmg_smoke.modulate = Color(base_g, base_g * 0.97, base_g * 0.95, a)
+		else:
+			dmg_smoke.visible = false
+
+	if dmg_fire and _dmg_fire_mat:
+		if body_hp < 0.34:
+			dmg_fire.visible = true
+			var fsev := clampf((0.34 - body_hp) / 0.34, 0.0, 1.0)
+			var flicker := 0.72 + 0.38 * sin(_fx_t * 31.0) * cos(_fx_t * 19.0)
+			dmg_fire.position = Vector3(sin(_fx_t * 17.0) * 0.08, 0.92 + flicker * 0.14, -1.66)
+			dmg_fire.scale = Vector3.ONE * ((0.75 + fsev * 0.95) * flicker)
+			_dmg_fire_mat.albedo_color = Color(1.0, lerpf(0.72, 0.38, fsev), 0.10, clampf(0.65 + fsev * 0.32, 0.0, 1.0))
+		else:
+			dmg_fire.visible = false
+
+	# Floating AI status badge (NO BOX / → BOX / DANO XX% / PNEU XX%)
+	if ai_status_lbl:
+		if not show_ai_status:
+			ai_status_lbl.visible = false
+		elif pit_tag != "":
+			ai_status_lbl.visible = true
+			ai_status_lbl.text = pit_tag
+			ai_status_lbl.modulate = Color("28f0ff") if pit_tag == "NO BOX" else Color("ff9e18")
+			ai_status_lbl.outline_modulate = Color(0.05, 0.08, 0.16)
+		elif body_hp < 0.72 or tire_hp < 0.45:
+			ai_status_lbl.visible = true
+			if body_hp <= tire_hp or body_hp < 0.55:
+				var dp := int(round(clampf(body_hp, 0.0, 1.0) * 100.0))
+				ai_status_lbl.text = "DANO %d%%" % dp
+				ai_status_lbl.modulate = Color("ff2820") if body_hp < 0.38 else Color("ffe028")
+			else:
+				var tp := int(round(clampf(tire_hp, 0.0, 1.0) * 100.0))
+				ai_status_lbl.text = "PNEU %d%%" % tp
+				ai_status_lbl.modulate = Color("ff6818") if tire_hp < 0.28 else Color("ffe028")
+			ai_status_lbl.outline_modulate = Color(0.08, 0.02, 0.02)
+		else:
+			ai_status_lbl.visible = false
 
 
 # ---------------------------------------------------------------- exact sculpted Daytona USA coupe mesh

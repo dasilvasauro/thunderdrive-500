@@ -85,14 +85,25 @@ func _build_sky_cylinder() -> void:
 
 
 func _build_ground_plane() -> void:
+	var min_x := 1e9
+	var max_x := -1e9
+	var min_z := 1e9
+	var max_z := -1e9
+	for p in track.pos:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_z = minf(min_z, p.z)
+		max_z = maxf(max_z, p.z)
+	var cx := (min_x + max_x) * 0.5
+	var cz := (min_z + max_z) * 0.5
 	var pm := PlaneMesh.new()
-	pm.size = Vector2(2400.0, 2400.0)
+	pm.size = Vector2(3200.0, 3200.0)
 	var mi := MeshInstance3D.new()
 	mi.mesh = pm
-	mi.position = Vector3(-250.0, -0.45, 0.0)
+	mi.position = Vector3(cx, -0.45, cz)
 	var mat := StandardMaterial3D.new()
 	mat.albedo_texture = Game.tex(track.def.ground_tex, true)
-	mat.uv1_scale = Vector3(120.0, 120.0, 1.0)
+	mat.uv1_scale = Vector3(160.0, 160.0, 1.0)
 	mat.roughness = 0.95
 	mi.material_override = mat
 	add_child(mi)
@@ -558,32 +569,44 @@ func _build_pit_lane(_suit_color: Color) -> void:
 		box.transform = _upright_xf(d, g_lat, -2.5 + gh * 0.5)
 		add_child(box)
 
-	# Yellow highlighted Player Pit Box with checkered border (no crew figures)
-	var pb := track.sample(track.pit_box_s)
-	var pb_lat := track.pit_lane_center(track.pit_box_s)
-	var border := MeshInstance3D.new()
-	var br_m := BoxMesh.new()
-	br_m.size = Vector3(4.8, 0.06, 9.8)
-	border.mesh = br_m
+	# 3 distinct Pit Box stalls (center golden-yellow checkered player stall, outer cyan/yellow stalls; no crew figures)
 	var mat_chk := StandardMaterial3D.new()
 	mat_chk.albedo_texture = Game.tex("checker.png", true)
 	mat_chk.uv1_scale = Vector3(3.0, 2.0, 1.0)
-	border.material_override = mat_chk
-	border.transform = _frame_at(pb, pb_lat, 0.04)
-	add_child(border)
-
-	var pad := MeshInstance3D.new()
+	var mat_yel_border := StandardMaterial3D.new()
+	mat_yel_border.albedo_color = Color(0.98, 0.80, 0.08)
+	mat_yel_border.emission_enabled = true
+	mat_yel_border.emission = Color(0.95, 0.65, 0.02)
+	mat_yel_border.emission_energy_multiplier = 0.25
+	var mat_pad_center := StandardMaterial3D.new()
+	mat_pad_center.albedo_color = Color(1.0, 0.82, 0.05)
+	mat_pad_center.emission_enabled = true
+	mat_pad_center.emission = Color(1.0, 0.72, 0.0)
+	mat_pad_center.emission_energy_multiplier = 0.55
+	var mat_pad_outer := StandardMaterial3D.new()
+	mat_pad_outer.albedo_color = Color(0.12, 0.82, 1.0)
+	mat_pad_outer.emission_enabled = true
+	mat_pad_outer.emission = Color(0.08, 0.68, 0.96)
+	mat_pad_outer.emission_energy_multiplier = 0.42
+	var br_m := BoxMesh.new()
+	br_m.size = Vector3(4.8, 0.06, 9.8)
 	var pm := BoxMesh.new()
 	pm.size = Vector3(3.8, 0.08, 8.6)
-	pad.mesh = pm
-	var mat_pad := StandardMaterial3D.new()
-	mat_pad.albedo_color = Color(1.0, 0.82, 0.05)
-	mat_pad.emission_enabled = true
-	mat_pad.emission = Color(1.0, 0.72, 0.0)
-	mat_pad.emission_energy_multiplier = 0.55
-	pad.material_override = mat_pad
-	pad.transform = _frame_at(pb, pb_lat, 0.05)
-	add_child(pad)
+	for off_m in [-13.0, 0.0, 13.0]:
+		var ps := track.wrap_s(track.pit_box_s + float(off_m))
+		var pb := track.sample(ps)
+		var pb_lat := track.pit_lane_center(ps)
+		var is_center := absf(float(off_m)) < 0.5
+		var border := MeshInstance3D.new()
+		border.mesh = br_m
+		border.material_override = mat_chk if is_center else mat_yel_border
+		border.transform = _frame_at(pb, pb_lat, 0.04)
+		add_child(border)
+		var pad := MeshInstance3D.new()
+		pad.mesh = pm
+		pad.material_override = mat_pad_center if is_center else mat_pad_outer
+		pad.transform = _frame_at(pb, pb_lat, 0.05)
+		add_child(pad)
 
 	# Overhead "PIT IN" Gantry Arch spanning strictly the pit lane mouth (between divider & outer pit wall)
 	var mat_steel := StandardMaterial3D.new()
@@ -1490,15 +1513,19 @@ func spawn_firework(around: Vector3, silent := false) -> void:
 	})
 
 
-func update_scenery(delta: float, cam_pos: Vector3, celebrate := false, pit_urgency := 0) -> void:
+func update_scenery(delta: float, cam_pos: Vector3, celebrate := false, pit_urgency := 0, pit_full := false) -> void:
 	_time += delta
 	if sky_cylinder:
 		sky_cylinder.global_position = cam_pos
 
-	# Dynamic pit stop entry beacons & glowing road arrows scaled by condition/fuel urgency
+	# Dynamic pit stop entry beacons & glowing road arrows scaled by condition/fuel urgency (or pit full!)
 	var b_col := Color("ffd818")
 	var b_energy := 0.6
-	if pit_urgency == 1:
+	if pit_full:
+		var strobe_full := fmod(_time * 10.0, 1.0) < 0.5
+		b_col = Color(1.0, 0.08, 0.04) if strobe_full else Color(0.35, 0.02, 0.02)
+		b_energy = 6.2 if strobe_full else 1.4
+	elif pit_urgency == 1:
 		var p1 := 0.5 + 0.5 * sin(_time * TAU * 2.8)
 		b_col = Color("ffd818")
 		b_energy = lerpf(1.0, 2.8, p1)
@@ -1516,7 +1543,7 @@ func update_scenery(delta: float, cam_pos: Vector3, celebrate := false, pit_urge
 		lm.emission_energy_multiplier = b_energy
 	if _pit_arrow_mat:
 		_pit_arrow_mat.emission = b_col
-		_pit_arrow_mat.emission_energy_multiplier = 0.45 if pit_urgency == 0 else b_energy * 0.42
+		_pit_arrow_mat.emission_energy_multiplier = 0.45 if (pit_urgency == 0 and not pit_full) else b_energy * 0.45
 
 	# Lively crowd animation (bouncing cheer + camera flashes)
 	for cm in crowd_mats:

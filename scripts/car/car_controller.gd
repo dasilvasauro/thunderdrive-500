@@ -78,6 +78,13 @@ var _ai_lane_timer := 0.0
 var _ai_skill := 0.95
 var _ai_aggr := 0.5
 var _ai_pit_lap := 999
+var pit_slot := 1
+var pit_manager: Node = null
+var _ai_wants_pit := false
+var _ai_pit_cd := 0.0
+var _ai_pit_thresh := 0.36
+var _ai_wear_mult := 1.0
+var _wobble_t := 0.0
 var _taunt_cd := 0.0
 
 # Player-only loop audio players
@@ -144,6 +151,7 @@ func setup(baked: TrackData.BakedTrack, p_car_idx: int, p_livery: Dictionary,
 	}
 
 	visual = CarVisual.new()
+	visual.show_ai_status = (not is_player or is_cpu_demo)
 	visual.build(int(spec.model), livery, rival_data.name if is_rival else "")
 	add_child(visual)
 
@@ -155,18 +163,20 @@ func setup(baked: TrackData.BakedTrack, p_car_idx: int, p_livery: Dictionary,
 			_ai_skill = base_pace * float(rival_data.skill)
 			_ai_aggr = clampf(float(rival_data.aggr) * CarsData.DIFF_AGGR[diff], 0.25, 1.0)
 		else:
-			# 4-tier skill stratification so the pack genuinely spreads out across the track
+			# Wide 4-tier skill stratification so the pack genuinely spreads across the circuit
 			var raw_skill := 0.94
-			if gf < 0.20:
-				raw_skill = randf_range(1.015, 1.055)
-			elif gf < 0.50:
-				raw_skill = randf_range(0.960, 1.010)
+			if gf < 0.22:
+				raw_skill = randf_range(1.03, 1.09)
+			elif gf < 0.52:
+				raw_skill = randf_range(0.96, 1.02)
 			elif gf < 0.80:
-				raw_skill = randf_range(0.900, 0.955)
+				raw_skill = randf_range(0.89, 0.95)
 			else:
-				raw_skill = randf_range(0.825, 0.895)
+				raw_skill = randf_range(0.80, 0.88)
 			_ai_skill = base_pace * raw_skill
 			_ai_aggr = randf_range(0.22, 0.65) * CarsData.DIFF_AGGR[diff]
+		_ai_wear_mult = randf_range(0.85, 1.20)
+		_ai_pit_thresh = randf_range(0.28, 0.46)
 		_ai_base_lane = lerpf(-0.74, 0.74, fmod(gf * 5.37 + 0.17, 1.0))
 		_ai_lane = _ai_base_lane
 		_ai_lane_timer = randf_range(1.8, 5.2)
@@ -212,11 +222,15 @@ func place_on_grid(start_s: float, start_lat: float, start_speed: float) -> void
 
 func top_speed_mps() -> float:
 	var base := float(spec.top) / 3.6
-	var wear_pen := lerpf(0.91, 1.0, body_health) * lerpf(0.93, 1.0, tire_health)
-	var fuel_pen := 0.80 if (bool(rules.get("fuel_enabled", false)) and fuel <= 0.05) else 1.0
+	var human := is_player and not is_cpu_demo
+	var body_pen := lerpf(0.74, 1.0, body_health)
+	var front_pen := lerpf(0.90, 1.0, dmg_front)
+	var tire_pen := lerpf(0.84, 1.0, tire_health)
+	var fuel_pen := 0.78 if (bool(rules.get("fuel_enabled", false)) and fuel <= 0.05) else 1.0
 	var draft_bonus := draft_level * 6.8 # up to +24 km/h in slipstream!
-	var mode_bonus := 1.03 if (is_player and not is_cpu_demo and Game.manual) else 1.0
-	return (base * wear_pen * fuel_pen * mode_bonus) + draft_bonus
+	var mode_bonus := 1.03 if (human and Game.manual) else 1.0
+	var ai_mult := 1.0 if human else clampf(_ai_skill, 0.78, 1.16)
+	return (base * body_pen * front_pen * tire_pen * fuel_pen * mode_bonus * ai_mult) + draft_bonus
 
 
 func try_shift(dir: int) -> void:
@@ -261,6 +275,9 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 		drift_boost_t -= delta
 	if _wall_hit_cd > 0.0:
 		_wall_hit_cd -= delta
+	if _ai_pit_cd > 0.0:
+		_ai_pit_cd = maxf(0.0, _ai_pit_cd - delta)
+	_wobble_t += delta
 	lat_bump_vel = move_toward(lat_bump_vel, 0.0, delta * 24.0)
 
 	var sample := track.sample(s)
@@ -288,10 +305,20 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 			_update_player_audio_and_haptics(delta, 0.0, false)
 		return
 
-	# 2. Pit stop state machine (human player)
+	# 2. Pit stop state machine (shared by human player and AI cars!)
 	if in_pit:
 		_step_pit(delta)
 		return
+
+	var pit_allowed := bool(rules.get("pit_enabled", true))
+	var dmg_on := bool(rules.get("damage_enabled", true))
+	var fuel_on := bool(rules.get("fuel_enabled", false))
+	if (not human) and (not is_cpu_demo) and pit_allowed and (dmg_on or fuel_on):
+		var fuel_v := fuel if fuel_on else 1.0
+		var body_v := body_health if dmg_on else 1.0
+		var tire_v := tire_health if dmg_on else 1.0
+		if (not _ai_wants_pit) and _ai_pit_cd <= 0.0 and minf(body_v, minf(tire_v, fuel_v)) < _ai_pit_thresh:
+			_ai_wants_pit = true
 
 	# 3. Gather inputs (Human Player vs AI / Demo CPU)
 	var throttle := 0.0
@@ -349,14 +376,16 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 				Audio.sfx("shift", -5.0, 0.85 + float(gear) * 0.06)
 				shifted.emit(gear)
 
-	var accel_rate := (15.0 if human else 16.2 * maxf(0.85, _ai_skill)) * float(spec.accel) * float(GEAR_TORQUE[gear])
+	var body_accel_mult := lerpf(0.68, 1.0, body_health)
+	var brake_eff := lerpf(0.62, 1.0, minf(tire_health, dmg_front))
+	var accel_rate := (15.0 if human else 16.2 * maxf(0.85, _ai_skill)) * float(spec.accel) * float(GEAR_TORQUE[gear]) * body_accel_mult
 	var gear_prog := clampf((speed - g_min_v) / maxf(g_max_v - g_min_v, 5.0), 0.0, 1.25)
 	var torque := 1.08 - absf(gear_prog - 0.62) * 0.42
 	if speed > g_max_v:
 		torque = -0.35
 
 	var accel := throttle * accel_rate * torque + draft_level * 4.2 + (11.0 if drift_boost_t > 0.0 else 0.0)
-	accel -= brake * 52.0
+	accel -= brake * 52.0 * brake_eff
 	var drag := (speed * speed) * 0.00090 + 1.10
 	if on_offroad:
 		drag += speed * 0.65
@@ -369,9 +398,9 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 
 	rpm = clampf(0.22 + gear_prog * 0.78, 0.18, 1.04)
 
-	# 6. Pure player steering, calm intentional drift & skill-based 360° spin-out!
-	var grip := float(spec.grip) * lerpf(0.80, 1.0, tire_health)
-	var handling := float(spec.handling)
+	# 6. Pure player steering, damage pull/wobble, calm drift & skill-based 360° spin-out!
+	var grip := float(spec.grip) * lerpf(0.56, 1.0, tire_health) * lerpf(0.78, 1.0, dmg_rear)
+	var handling := float(spec.handling) * lerpf(0.74, 1.0, body_health) * lerpf(0.78, 1.0, tire_health)
 	var spd_ratio := clampf(speed / 88.0, 0.0, 1.15)
 	var bank_sin := sin(sample.bank)
 	var bank_grip := 1.0 + absf(bank_sin) * 0.45
@@ -395,6 +424,14 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 		steer_turn = _steer_smooth * (1.72 * handling) * lerpf(1.22, 0.78, spd_ratio)
 
 		if human:
+			# Damaged suspension pulls toward broken side & shakes wheel below 45% health!
+			var align_pull := (dmg_left - dmg_right) * 0.24 * clampf(speed / 36.0, 0.0, 1.0)
+			steer_turn += align_pull
+			if body_health < 0.45 and speed > 18.0:
+				var wob_sev := 0.45 - body_health
+				steer_turn += sin(_wobble_t * 17.0) * wob_sev * 0.28
+				Haptics.feed(Haptics.Ch.CURB, wob_sev * 0.55)
+
 			if absf(_steer_smooth) > 0.84 and absf(curv) > 0.0032 and speed > 52.0 * grip / bank_grip:
 				_hard_steer_t += delta
 			else:
@@ -414,9 +451,9 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 				drift_angle = lerpf(drift_angle, target_slip, clampf(delta * 3.8, 0.0, 1.0))
 				steer_turn += drift_dir * (0.38 + maxf(0.0, steer_into) * 0.26) * handling
 
-				# Reckless full-lock throttle without counter-steering builds spin-out!
-				if steer_into > 0.78 and throttle > 0.72 and speed > 48.0:
-					var tire_risk := 0.45 if tire_health < 0.35 else 0.0
+				# Reckless full-lock throttle without counter-steering builds spin-out faster when damaged!
+				if steer_into > 0.78 and throttle > 0.72 and speed > 44.0:
+					var tire_risk := maxf(0.0, (0.65 - tire_health) * 1.15) + maxf(0.0, (0.70 - dmg_rear) * 0.85)
 					spin_buildup = minf(1.0, spin_buildup + delta * (0.58 + tire_risk))
 				else:
 					spin_buildup = maxf(0.0, spin_buildup - delta * (1.55 if steer_into < 0.0 else 0.95))
@@ -456,13 +493,34 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 	var lat_vel := sin(heading) * speed
 	lat += (lat_vel + lat_bump_vel) * delta
 
-	# 7. Strict non-abducting pit lane entry (only when pit is enabled & deeply entered!)
-	var pit_allowed := bool(rules.get("pit_enabled", true))
+	# 7. Strict pit lane entry with MAX_PIT_CARS slot check (shared by player & AI!)
 	var in_mouth := pit_allowed and track.is_pit_entry_mouth(s)
 	if human and in_mouth and spin_timer <= 0.0:
 		if (lat * track.pit_side) > (hw + 3.2) and (heading * track.pit_side) > -0.15:
+			var got_slot := 1
+			if pit_manager and pit_manager.has_method("request_pit_slot"):
+				got_slot = int(pit_manager.request_pit_slot(self))
+			if got_slot >= 0:
+				pit_slot = got_slot
+				_enter_pit()
+				return
+			else:
+				if pit_manager and pit_manager.has_method("notify_pit_full_reject"):
+					pit_manager.notify_pit_full_reject()
+				lat = track.pit_side * (hw + 0.9)
+				lat_bump_vel = -track.pit_side * 6.5
+				heading = -track.pit_side * 0.14
+	elif (not human) and (not is_cpu_demo) and in_mouth and _ai_wants_pit:
+		var ai_slot := -1
+		if pit_manager and pit_manager.has_method("request_pit_slot"):
+			ai_slot = int(pit_manager.request_pit_slot(self))
+		if ai_slot >= 0:
+			pit_slot = ai_slot
+			_ai_wants_pit = false
 			_enter_pit()
 			return
+		else:
+			_ai_pit_cd = 6.0
 
 	# 8. Curbs, off-road & elastic SAFER wall boundaries
 	on_curb = absf(curv) > 0.0022 and absf(lat) > (hw - 1.2) and absf(lat) < (hw + 1.6)
@@ -491,15 +549,13 @@ func step_physics(delta: float, all_cars: Array[CarController], player_car: CarC
 				Audio.sfx("crash_light", -3.0, randf_range(0.9, 1.1))
 				Haptics.crash(impact * 0.55)
 
-	# Tire & fuel wear
-	var fuel_on := bool(rules.get("fuel_enabled", false))
-	var dmg_on := bool(rules.get("damage_enabled", true))
-	var wear_mult := 1.0 if fuel_on else 0.50
+	# Tire & fuel wear (shared across player & AI cars!)
+	var wear_mult := (1.0 if fuel_on else 0.50) * (1.0 if human else _ai_wear_mult)
 	var wear_rate := (0.00095 + absf(drift_angle) * 0.0095 + (0.003 if on_curb else 0.0)) * wear_mult
-	if dmg_on:
+	if dmg_on and not is_cpu_demo:
 		tire_health = maxf(0.15, tire_health - wear_rate * delta)
-	if fuel_on:
-		fuel = maxf(0.04, fuel - 0.00155 * delta)
+	if fuel_on and not is_cpu_demo:
+		fuel = maxf(0.04, fuel - 0.00155 * (1.0 if human else _ai_wear_mult) * delta)
 
 	# Advance along track
 	_advance_s(cos(heading) * speed * delta)
@@ -525,40 +581,44 @@ func _enter_pit() -> void:
 	spin_buildup = 0.0
 	spin_timer = 0.0
 	drift_dir = 0.0
-	Audio.voice("vo_pit_in")
-	Haptics.pulse(50, 0.6, 3)
-	pit_started.emit()
+	if is_player and not is_cpu_demo:
+		Audio.voice("vo_pit_in")
+		Haptics.pulse(50, 0.6, 3)
+		pit_started.emit()
 
 
 func _step_pit(delta: float) -> void:
+	var human := is_player and not is_cpu_demo
+	var stall_s := track.wrap_s(track.pit_box_s + float(pit_slot - 1) * 13.0)
 	var target_lat := track.pit_lane_center(s)
 	var lift := 0.0
 	match pit_state:
-		1: # Cruise down pit lane toward the yellow pit box
+		1: # Cruise down pit lane toward the assigned stall (0, 1, or 2)
 			speed = move_toward(speed, 24.0, delta * 35.0)
 			lat = lerpf(lat, target_lat, clampf(delta * 5.0, 0.0, 1.0))
 			heading = lerpf(heading, 0.0, delta * 8.0)
 			drift_angle = lerpf(drift_angle, 0.0, delta * 8.0)
 			_advance_s(speed * delta)
-			var dist_box := track.pit_box_s - s
+			var dist_box := stall_s - s
 			if dist_box < -track.length * 0.5:
 				dist_box += track.length
 			elif dist_box > track.length * 0.5:
 				dist_box -= track.length
 			if absf(dist_box) < 2.2 or dist_box < 0.0:
-				s = track.pit_box_s
+				s = stall_s
 				speed = 0.0
 				pit_state = 2
 				pit_timer = 0.0
-				Audio.sfx("jack", -1.0)
-				Haptics.pulse(70, 0.85, 4)
+				if human:
+					Audio.sfx("jack", -1.0)
+					Haptics.pulse(70, 0.85, 4)
 		2: # Rapid 2.2s Daytona pit service!
 			pit_timer += delta
 			var dur := 2.2
 			var t := clampf(pit_timer / dur, 0.0, 1.0)
 			if t > 0.18 and t < 0.78:
 				lift = 0.24
-				if absf(t - 0.28) < delta * 1.1 or absf(t - 0.55) < delta * 1.1:
+				if human and (absf(t - 0.28) < delta * 1.1 or absf(t - 0.55) < delta * 1.1):
 					Audio.sfx("air_wrench", -2.0, randf_range(0.95, 1.08))
 					Haptics.air_wrench()
 			var repair_k := clampf(delta * 2.5, 0.0, 1.0)
@@ -578,10 +638,11 @@ func _step_pit(delta: float) -> void:
 				dmg_right = 1.0
 				fuel = 1.0
 				pit_state = 3
-				Audio.sfx("pit_go", 0.0)
-				Audio.voice("vo_pit_out")
-				Haptics.green_flag()
-				pit_finished.emit()
+				if human:
+					Audio.sfx("pit_go", 0.0)
+					Audio.voice("vo_pit_out")
+					Haptics.green_flag()
+					pit_finished.emit()
 		3: # Launch out of pit lane and rejoin track
 			speed = move_toward(speed, 56.0, delta * 36.0)
 			lat = lerpf(lat, target_lat, clampf(delta * 4.0, 0.0, 1.0))
@@ -590,9 +651,12 @@ func _step_pit(delta: float) -> void:
 				in_pit = false
 				pit_state = 0
 				gear = 3
+				_ai_pit_cd = 12.0
+				if pit_manager and pit_manager.has_method("release_pit_slot"):
+					pit_manager.release_pit_slot(self)
 	rpm = clampf(0.25 + speed / 80.0, 0.22, 0.9)
 	_sync_transform(delta, 0.0, pit_state == 2, lift)
-	if is_player and not is_cpu_demo:
+	if human:
 		_update_player_audio_and_haptics(delta, 0.0, pit_state == 3)
 
 
@@ -605,8 +669,14 @@ func _compute_ai(delta: float, sample: Dictionary, all_cars: Array[CarController
 
 	var desired_lat := _ai_lane * (hw - 2.2)
 
+	# Steer smoothly toward pit entry side when AI needs a stop
+	if _ai_wants_pit and not is_cpu_demo:
+		var app_d := track.pit_approach_dist(s)
+		if app_d >= -40.0 and app_d < 220.0:
+			desired_lat = track.pit_side * (hw - 2.0)
+
 	# Rivals hunt slipstream or defend against the human player (skip in Demo mode)
-	if is_rival and player_car and not player_car.is_cpu_demo and not player_car.in_pit and not player_car.destroyed:
+	if (not _ai_wants_pit) and is_rival and player_car and not player_car.is_cpu_demo and not player_car.in_pit and not player_car.destroyed:
 		var ds_p := player_car.s - s
 		if ds_p < -track.length * 0.5:
 			ds_p += track.length
@@ -619,7 +689,7 @@ func _compute_ai(delta: float, sample: Dictionary, all_cars: Array[CarController
 		elif absf(ds_p) <= 4.5 and absf(player_car.lat - lat) < 3.4 and _ai_aggr > 0.85:
 			desired_lat = player_car.lat + signf(lat - player_car.lat) * 2.35
 
-	# Avoid slower cars ahead AND laterally repel nearby cars so the pack runs 2-3 wide!
+	# Avoid slower cars ahead AND laterally repel nearby cars for genuine pack spread!
 	var repulse := 0.0
 	for other in all_cars:
 		if other == self or other.eliminated or other.in_pit or other.destroyed:
@@ -629,22 +699,22 @@ func _compute_ai(delta: float, sample: Dictionary, all_cars: Array[CarController
 			ds += track.length
 		elif ds > track.length * 0.5:
 			ds -= track.length
-		if ds > 2.0 and ds < 20.0 and absf(other.lat - lat) < 2.8:
+		if ds > 2.0 and ds < 22.0 and absf(other.lat - lat) < 3.2:
 			var pass_dir := -1.0 if other.lat > 0.0 else 1.0
-			desired_lat = clampf(other.lat + pass_dir * 4.2, -(hw - 2.0), hw - 2.0)
-		elif absf(ds) < 12.0 and absf(other.lat - lat) < 3.4:
+			desired_lat = clampf(other.lat + pass_dir * 4.6, -(hw - 2.0), hw - 2.0)
+		elif absf(ds) < 13.0 and absf(other.lat - lat) < 4.0:
 			var away := 1.0 if lat >= other.lat else -1.0
-			repulse += away * (3.4 - absf(other.lat - lat)) * 0.85
+			repulse += away * (4.0 - absf(other.lat - lat)) * 1.05
 	desired_lat = clampf(desired_lat + repulse, -(hw - 2.0), hw - 2.0)
 
-	# Very mild rubber-banding ONLY for rivals far behind (no pack clumping!)
-	var pace_mult := _ai_skill
+	# Very mild rubber-banding ONLY for rivals far behind (top_speed_mps already applies _ai_skill!)
+	var rb_mult := 1.0
 	if (not is_cpu_demo) and player_car and not player_car.is_cpu_demo and not player_car.in_pit:
 		var gap := total_s - player_car.total_s
 		if is_rival and gap < -260.0:
-			pace_mult *= 1.025
+			rb_mult = 1.025
 		elif Game.difficulty() == 0 and gap > 240.0:
-			pace_mult *= 0.98
+			rb_mult = 0.98
 
 	var ahead := track.sample(s + 45.0)
 	var sharp := maxf(absf(sample.curv), absf(ahead.curv))
@@ -653,7 +723,8 @@ func _compute_ai(delta: float, sample: Dictionary, all_cars: Array[CarController
 		corner_cap = 55.0
 	elif sharp > 0.005:
 		corner_cap = 72.0
-	var target_spd := top_speed_mps() * pace_mult
+	corner_cap *= clampf(_ai_skill, 0.82, 1.14)
+	var target_spd := top_speed_mps() * rb_mult
 	target_spd = minf(target_spd, corner_cap)
 
 	var throttle := 1.0 if speed < target_spd else 0.2
@@ -671,7 +742,14 @@ func _sync_transform(delta: float, steer_v: float, braking: bool, lift_y: float,
 	b = b.rotated(d.up, yaw)
 	global_transform = Transform3D(b, world_pos)
 	var tire_smoke := maxf(absf(drift_angle) * 2.1, 2.2 if spin_timer > 0.0 else 0.0)
-	visual.update_visual(delta, speed, steer_v, braking, tire_smoke, roll, pitch, lift_y, backfire_t)
+	var pit_tag := ""
+	if (not is_player or is_cpu_demo):
+		if in_pit:
+			pit_tag = "NO BOX"
+		elif _ai_wants_pit:
+			pit_tag = "→ BOX"
+	visual.update_visual(delta, speed, steer_v, braking, tire_smoke, roll, pitch, lift_y, backfire_t,
+		body_health, tire_health, pit_tag)
 
 
 func _update_player_audio_and_haptics(delta: float, brake: float, throttling: bool) -> void:

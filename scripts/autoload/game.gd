@@ -22,10 +22,11 @@ const CUSTOM_LAP_OPTS := [3, 5, 8, 12, 20, 50, 100]
 const CUSTOM_OPP_OPTS := [5, 10, 15, 19, 25, 31]
 
 const DEFAULT_RANKINGS := [
-	[["NOV", 193.40], ["HAY", 196.85], ["RIC", 200.50], ["BRN", 204.90], ["KRU", 209.60]],
-	[["HAY", 121.20], ["NOV", 124.45], ["RIC", 127.80], ["JOE", 131.65], ["BRN", 136.10]],
-	[["NOV", 107.40], ["HAY", 110.25], ["RIC", 113.50], ["KRU", 117.20], ["JOE", 121.40]],
-	[["RIC", 184.50], ["NOV", 187.90], ["HAY", 191.60], ["BRN", 195.80], ["KRU", 200.40]],
+	[["NOV", 185.40], ["HAY", 188.60], ["RIC", 192.10], ["BRN", 196.20], ["KRU", 200.80]],
+	[["NOV", 147.20], ["HAY", 150.10], ["RIC", 153.40], ["BRN", 157.00], ["KRU", 161.20]],
+	[["HAY", 91.80], ["NOV", 94.50], ["RIC", 97.40], ["JOE", 100.80], ["BRN", 104.60]],
+	[["NOV", 81.40], ["HAY", 84.10], ["RIC", 86.90], ["KRU", 90.20], ["JOE", 93.80]],
+	[["RIC", 156.80], ["NOV", 160.20], ["HAY", 163.90], ["BRN", 167.80], ["KRU", 172.40]],
 ]
 
 var settings := {
@@ -58,6 +59,10 @@ var custom_cfg := {
 
 # Daytona arcade credits counter (starts at 0 on boot; tap coin zone to insert!)
 var credits: int = 0
+
+# Arcade sequential campaign progress
+var arcade_stages_cleared: int = 0
+var arcade_total_time: float = 0.0
 
 # Current selections (filled by the menu flow)
 var mode: int = Mode.ARCADE
@@ -322,6 +327,24 @@ func submit_lap(track: int, t: float) -> bool:
 	var b := best_lap(track)
 	if b <= 0.0 or t < b:
 		records["best_lap_%d" % track] = t
+		save_records()
+		return true
+	return false
+
+
+func reset_arcade_run() -> void:
+	arcade_stages_cleared = 0
+	arcade_total_time = 0.0
+
+
+func best_arcade_stage() -> int:
+	return int(records.get("best_arcade_stage", 0))
+
+
+func submit_arcade_stage(stage_num: int) -> bool:
+	var best := best_arcade_stage()
+	if stage_num > best:
+		records["best_arcade_stage"] = stage_num
 		save_records()
 		return true
 	return false

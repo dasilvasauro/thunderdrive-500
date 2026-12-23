@@ -409,7 +409,10 @@ func _accept_current() -> void:
 	match screen:
 		Screen.MODE:
 			Game.mode = _focus_idx
-			if Game.mode == Game.Mode.CUSTOM:
+			if Game.mode == Game.Mode.ARCADE:
+				Game.reset_arcade_run()
+				transition_to(Screen.COURSE)
+			elif Game.mode == Game.Mode.CUSTOM:
 				transition_to(Screen.CUSTOM)
 			else:
 				transition_to(Screen.COURSE)
@@ -462,6 +465,7 @@ func _play_start() -> void:
 		_on_insert_coin()
 		return
 	Game.credits = maxi(0, Game.credits - 1)
+	Game.reset_arcade_run()
 	Audio.sfx("ui_start", 0.0)
 	Haptics.pulse(45, 0.75, 2)
 	transition_to(Screen.MODE)
@@ -522,8 +526,8 @@ func _make_console_bar(hint_text: String) -> void:
 	gas.texture_pressed = Game.tex("pedal_gas_pressed.png")
 	gas.ignore_texture_size = true
 	gas.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-	gas.position = Vector2(538, 258)
-	gas.size = Vector2(60, 86)
+	gas.position = Vector2(546, 266)
+	gas.size = Vector2(54, 78)
 	gas.focus_mode = Control.FOCUS_NONE
 	gas.pressed.connect(_accept_current)
 	_container.add_child(gas)
@@ -549,7 +553,7 @@ func _build_disclaimer() -> void:
 	var body := Label.new()
 	body.text = (
 		"ESTE JOGO FOI CRIADO ATRAVÉS DE VIBE-CODING\n"
-		+ "E ENCONTRA-SE EM FASE ALFA (v0.4.0-alpha).\n\n"
+		+ "E ENCONTRA-SE EM FASE ALFA (v0.5.0-alpha).\n\n"
 		+ "ELE PODE CONTER ERROS, BUGS E GLITCHES VISUAIS\n"
 		+ "OU DE FÍSICA QUE AINDA ESTÃO SENDO MAPEADOS.\n\n"
 		+ "OBRIGADO POR TESTAR ARIZONA 500!"
@@ -695,17 +699,17 @@ func _build_high_scores() -> void:
 	tabs.alignment = BoxContainer.ALIGNMENT_CENTER
 	tabs.position = Vector2(20, 68)
 	tabs.size = Vector2(600, 28)
-	tabs.add_theme_constant_override("separation", 6)
+	tabs.add_theme_constant_override("separation", 4)
 	_container.add_child(tabs)
 
 	_hs_tab_btns.clear()
 	for i in TrackData.TRACKS.size():
 		var td: Dictionary = TrackData.TRACKS[i]
 		var is_cur := (i == _hs_track)
-		var tb := ArcadeStyle.make_button(str(td.id).to_upper(), Vector2(138, 26),
+		var tb := ArcadeStyle.make_button(str(td.id).to_upper(), Vector2(114, 26),
 			Color("e89810") if is_cur else Color("2a4c98"),
 			Color("b85a06") if is_cur else Color("142862"),
-			Color("542402") if is_cur else Color("081034"), 11, true, is_cur, Color("ffd824"))
+			Color("542402") if is_cur else Color("081034"), 10, true, is_cur, Color("ffd824"))
 		var tidx := i
 		tb.pressed.connect(func():
 			_hs_track = tidx
@@ -806,7 +810,7 @@ func _rebuild_hs_content() -> void:
 func _build_mode_select() -> void:
 	_make_header("MODO DE JOGO")
 	var specs := [
-		["ARCADE", "CLÁSSICO DAYTONA!\n20 CARROS • 4-8 VOLTAS\nVENÇA O RELÓGIO",
+		["ARCADE", "5 FASES • DAYTONA!\n20 CARROS • 3-6 VOLTAS\nVENÇA O RELÓGIO",
 			Color("ff4428"), Color("c81414"), Color("6c0608"), Color("ffd428")],
 		["ENDURANCE", "100 VOLTAS!\n32 CARROS • COMB.\nDESTRUIÇÃO LIG.",
 			Color("2c78ff"), Color("1240a8"), Color("081e5a"), Color("00e8ff")],
@@ -980,20 +984,22 @@ func _add_custom_bool_row(parent: VBoxContainer, label: String, key: String, on_
 func _build_course_select() -> void:
 	_make_header("ESCOLHER PISTA")
 	var palettes := [
-		["INICIANTE", "OVAL", Color("2e72ff"), Color("123eb8"), Color("081a58"), Color("ff3020"), Color("1f7a34")],
-		["AVANÇADO", "ESTRADA", Color("28c24e"), Color("128430"), Color("064218"), Color("ffd428"), Color("a66c3c")],
-		["EXPERIENTE", "NOTURNA", Color("ff7828"), Color("d44010"), Color("6c1a04"), Color("00e8ff"), Color("1c2642")],
-		["PRO 500", "SUPEROVAL", Color("b438ff"), Color("6c14b4"), Color("32085c"), Color("ff48b0"), Color("2e3446")],
+		["FASE 1", "DAYTONA", Color("e62824"), Color("9c1012"), Color("480608"), Color("ffd824"), Color("1d6e36")],
+		["FASE 2", "SUNCOAST", Color("2e72ff"), Color("123eb8"), Color("081a58"), Color("ff3020"), Color("1f7a34")],
+		["FASE 3", "CANYON", Color("28c24e"), Color("128430"), Color("064218"), Color("ffd428"), Color("a66c3c")],
+		["FASE 4", "NEON GP", Color("ff7828"), Color("d44010"), Color("6c1a04"), Color("00e8ff"), Color("1c2642")],
+		["FASE 5", "A500 DOME", Color("b438ff"), Color("6c14b4"), Color("32085c"), Color("ff48b0"), Color("2e3446")],
 	]
-	for i in 4:
+	var n_tracks := mini(TrackData.TRACKS.size(), palettes.size())
+	for i in n_tracks:
 		var td: Dictionary = TrackData.TRACKS[i]
 		var pl: Array = palettes[i]
 		var rules_i := Game.get_active_rules(td)
 		var laps_i := int(rules_i.laps)
-		var cx := 14 + i * 155
+		var cx := 13 + i * 124
 		var is_sel := (i == _focus_idx)
 
-		var btn := ArcadeStyle.make_button("", Vector2(148, 86), pl[2], pl[3], pl[4], 12, true, is_sel, pl[5])
+		var btn := ArcadeStyle.make_button("", Vector2(118, 86), pl[2], pl[3], pl[4], 11, true, is_sel, pl[5])
 		btn.position = Vector2(cx, 78)
 		var idx := i
 		btn.pressed.connect(func():
@@ -1005,43 +1011,48 @@ func _build_course_select() -> void:
 		_cards.append(btn)
 		_card_glows.append(pl[5])
 
-		var d_lbl := ArcadeStyle.make_label(pl[0], 15, Color.WHITE, Color("e6f2ff"), 4, is_sel)
-		d_lbl.position = Vector2(cx + 4, 86)
-		d_lbl.size = Vector2(140, 34)
+		var d_lbl := ArcadeStyle.make_label(pl[0], 13, Color.WHITE, Color("e6f2ff"), 4, is_sel)
+		d_lbl.position = Vector2(cx + 3, 86)
+		d_lbl.size = Vector2(112, 28)
 		_container.add_child(d_lbl)
 
-		var l_lbl := ArcadeStyle.make_label("%s × %dV" % [pl[1], laps_i], 11, Color("ffe864"), Color("ff9c14"), 3, false)
-		l_lbl.position = Vector2(cx + 4, 126)
-		l_lbl.size = Vector2(140, 26)
+		var l_lbl := ArcadeStyle.make_label("%s" % pl[1], 10, Color("ffe864"), Color("ff9c14"), 3, false)
+		l_lbl.position = Vector2(cx + 3, 114)
+		l_lbl.size = Vector2(112, 22)
 		_container.add_child(l_lbl)
 
-		var mm_frame := ArcadeStyle.make_panel(Vector2(148, 92), pl[6].lightened(0.18), pl[6], pl[6].darkened(0.45), true, false)
+		var v_lbl := ArcadeStyle.make_label("%d VOLTAS" % laps_i, 9, Color("ffffff"), Color("98d8ff"), 2, false)
+		v_lbl.position = Vector2(cx + 3, 136)
+		v_lbl.size = Vector2(112, 20)
+		_container.add_child(v_lbl)
+
+		var mm_frame := ArcadeStyle.make_panel(Vector2(118, 92), pl[6].lightened(0.18), pl[6], pl[6].darkened(0.45), true, false)
 		mm_frame.position = Vector2(cx, 170)
 		_container.add_child(mm_frame)
 
 		var mm := _TrackMinimapIcon.new()
 		mm.pts = TrackData.bake(i, 12.0).minimap_points(64)
 		mm.position = Vector2(cx + 10, 174)
-		mm.size = Vector2(128, 66)
+		mm.size = Vector2(98, 64)
 		mm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_container.add_child(mm)
 
 		var t_rec := ColorRect.new()
 		t_rec.color = Color(0.05, 0.06, 0.10, 0.92)
-		t_rec.position = Vector2(cx + 4, 240)
-		t_rec.size = Vector2(140, 18)
+		t_rec.position = Vector2(cx + 3, 240)
+		t_rec.size = Vector2(112, 18)
 		t_rec.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_container.add_child(t_rec)
 
 		var bl := Game.best_lap(i)
 		var rec_lbl := Label.new()
-		rec_lbl.text = "%s  %s" % [str(td.id).to_upper(), Game.format_time(bl) if bl > 0.0 else "--'--"]
+		rec_lbl.text = "%s %s" % [str(td.id).to_upper(), Game.format_time(bl) if bl > 0.0 else "--'--"]
 		rec_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		rec_lbl.add_theme_font_override("font", Game.condensed_font if Game.condensed_font else Game.pixel_font)
-		rec_lbl.add_theme_font_size_override("font_size", 11)
+		rec_lbl.add_theme_font_size_override("font_size", 10)
 		rec_lbl.add_theme_color_override("font_color", Color("ffd828"))
-		rec_lbl.position = Vector2(cx + 4, 241)
-		rec_lbl.size = Vector2(140, 17)
+		rec_lbl.position = Vector2(cx + 3, 241)
+		rec_lbl.size = Vector2(112, 17)
 		rec_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_container.add_child(rec_lbl)
 
@@ -1468,25 +1479,45 @@ func _build_results() -> void:
 	_make_header("RESULTADO", false)
 	var r := Game.last_result
 	var won := bool(r.get("completed", false))
-	var head := ArcadeStyle.make_label(str(r.get("headline", "CHEGADA!")), 24,
+	var is_arc := (int(r.get("mode", -1)) == Game.Mode.ARCADE)
+	var has_next_stage := bool(r.get("has_next_stage", false))
+	var arcade_champion := bool(r.get("arcade_champion", false))
+	var stage_num := int(r.get("stage_num", Game.track_index + 1))
+	var total_stages := int(r.get("total_stages", TrackData.TRACKS.size()))
+
+	var head_txt := str(r.get("headline", "CHEGADA!"))
+	if arcade_champion:
+		head_txt = "CAMPEÃO ARIZONA 500!"
+	elif has_next_stage:
+		head_txt = "FASE %d / %d CONCLUÍDA!" % [stage_num, total_stages]
+
+	var head := ArcadeStyle.make_label(head_txt, 22,
 		Color.WHITE, Color("ffd828") if won else Color("ff4030"), 5, true)
-	head.position = Vector2(60, 72)
-	head.size = Vector2(520, 40)
+	head.position = Vector2(40, 72)
+	head.size = Vector2(560, 40)
 	_container.add_child(head)
 
-	var plate := ArcadeStyle.make_panel(Vector2(460, 96), Color("1c2848"), Color("10162e"), Color("080c18"), true, false)
-	plate.position = Vector2(90, 118)
+	var plate := ArcadeStyle.make_panel(Vector2(490, 96), Color("1c2848"), Color("10162e"), Color("080c18"), true, false)
+	plate.position = Vector2(75, 118)
 	_container.add_child(plate)
 
 	var bl := float(r.get("best_lap", 0.0))
-	var stats := ArcadeStyle.make_label(
-		"POSIÇÃO: P%d / %d\nTEMPO: %s   |   MELHOR: %s" % [
-			int(r.get("rank", 1)), int(r.get("total_cars", 20)),
-			Game.format_time(float(r.get("race_time", 0.0))),
-			Game.format_time(bl) if bl > 0.0 else "--'--\"--",
-		], 13, Color.WHITE, Color("70ff98"), 3, false)
-	stats.position = Vector2(100, 124)
-	stats.size = Vector2(440, 84)
+	var stat_txt := "POSIÇÃO: P%d / %d\nTEMPO: %s   |   MELHOR: %s" % [
+		int(r.get("rank", 1)), int(r.get("total_cars", 20)),
+		Game.format_time(float(r.get("race_time", 0.0))),
+		Game.format_time(bl) if bl > 0.0 else "--'--\"--",
+	]
+	if arcade_champion:
+		stat_txt += "\nTODAS AS %d FASES  •  TOTAL: %s" % [total_stages, Game.format_time(float(r.get("arcade_total_time", Game.arcade_total_time)))]
+	elif has_next_stage:
+		var nxt_td: Dictionary = TrackData.TRACKS[mini(Game.track_index + 1, TrackData.TRACKS.size() - 1)]
+		stat_txt += "\nTOTAL: %s  •  PRÓX.: %s" % [Game.format_time(float(r.get("arcade_total_time", Game.arcade_total_time))), str(nxt_td.name)]
+	elif is_arc and not won:
+		stat_txt += "\nCHEGOU ATÉ A FASE %d / %d  •  RECORDE: %d" % [stage_num, total_stages, maxi(Game.best_arcade_stage(), Game.arcade_stages_cleared)]
+
+	var stats := ArcadeStyle.make_label(stat_txt, 12, Color.WHITE, Color("70ff98"), 3, false)
+	stats.position = Vector2(85, 122)
+	stats.size = Vector2(470, 88)
 	_container.add_child(stats)
 
 	if won and not _init_saved and Game.qualifies(int(r.track_index), int(r.mode), float(r.race_time)):
@@ -1518,12 +1549,24 @@ func _build_results() -> void:
 			_show_screen_immediate(Screen.RESULTS))
 		row.add_child(save_b)
 
-	if Game.credits > 0:
+	if has_next_stage:
+		var nxt_b := ArcadeStyle.make_button(">> PRÓXIMA FASE >>", Vector2(214, 40),
+			Color("28c24e"), Color("128430"), Color("064218"), 12, true, true, Color("ffe868"))
+		nxt_b.position = Vector2(40, 278)
+		nxt_b.pressed.connect(func():
+			Game.track_index = mini(TrackData.TRACKS.size() - 1, Game.track_index + 1)
+			Audio.sfx("ui_start")
+			Haptics.green_flag()
+			start_race_requested.emit())
+		_container.add_child(nxt_b)
+	elif Game.credits > 0:
 		var again := ArcadeStyle.make_button("CORRER DE NOVO (1 CR)", Vector2(214, 40),
 			Color("ff4428"), Color("c81414"), Color("6c0608"), 11, true, true, Color("ffd824"))
 		again.position = Vector2(40, 278)
 		again.pressed.connect(func():
 			Game.credits = maxi(0, Game.credits - 1)
+			if is_arc:
+				Game.reset_arcade_run()
 			Audio.sfx("ui_start")
 			start_race_requested.emit())
 		_container.add_child(again)

@@ -51,6 +51,11 @@ var pit_dist_m := 999.0
 var pit_in_mouth := false
 var pit_marker_visible := false
 var pit_marker_pos := Vector2.ZERO
+var pit_count := 0
+var pit_max := 3
+var pit_full := false
+var song_title := ""
+var song_timer := 0.0
 var elim_warning := false
 
 var minimap_pts: PackedVector2Array
@@ -277,26 +282,32 @@ func _draw() -> void:
 		_draw_centered(font, Vector2(cx, by - 5), "SERVIÇO DE BOX!", 13, Color("ffe228"), 3)
 		draw_rect(Rect2(bx, by + 2, bw, 10), Color(0.18, 0.2, 0.26))
 		draw_rect(Rect2(bx, by + 2, bw * clampf(pit_progress, 0.0, 1.0), 10), Color("28ff58"))
-	elif pit_urgency >= 1:
-		var freq := 2.8 if pit_urgency == 1 else (5.5 if pit_urgency == 2 else 9.5)
+	elif pit_urgency >= 1 or (pit_full and (pit_in_mouth or pit_dist_m <= 280.0)):
+		var eff_urg := 3 if pit_full else pit_urgency
+		var freq := 2.8 if eff_urg == 1 else (5.5 if eff_urg == 2 else 10.0)
 		var blink_on := fmod(_pulse_t * freq, 1.0) < 0.65
-		var urg_col := Color("ffd818") if pit_urgency == 1 else (Color("ff6a08") if pit_urgency == 2 else (Color("ff2020") if blink_on else Color("ffe868")))
-		var bg_col := Color(0.08, 0.07, 0.03, 0.88) if pit_urgency == 1 else (Color(0.14, 0.05, 0.02, 0.90) if pit_urgency == 2 else Color(0.22, 0.02, 0.02, 0.94))
+		var urg_col := Color("ffd818") if eff_urg == 1 else (Color("ff6a08") if eff_urg == 2 else (Color("ff2020") if blink_on else Color("ffe868")))
+		var bg_col := Color(0.08, 0.07, 0.03, 0.88) if eff_urg == 1 else (Color(0.14, 0.05, 0.02, 0.90) if eff_urg == 2 else Color(0.24, 0.02, 0.02, 0.95))
 
-		if pit_urgency == 3 and blink_on:
+		if eff_urg == 3 and blink_on:
 			var cr := Rect2(px + 6, 72 if show_fuel else 58, 104, 12)
 			draw_rect(cr, Color(0.32, 0.02, 0.02, 0.92))
 			draw_rect(cr, Color("ff2820"), false, 1.5)
-			_draw_centered(font, Vector2(px + 58, cr.position.y + 9), "BOX CRÍTICO!", 8, Color("ffe848"), 2)
+			_draw_centered(font, Vector2(px + 58, cr.position.y + 9), ("BOX %d/%d!" % [pit_count, pit_max]) if pit_full else "BOX CRÍTICO!", 8, Color("ffe848"), 2)
+
+		var alert_range := 340.0 if eff_urg == 1 else (480.0 if eff_urg == 2 else 620.0)
+		var center_banner_on := _banner_timer <= 0.0 and (pit_in_mouth or pit_dist_m <= alert_range)
 
 		if pit_marker_visible:
-			var mp := Vector2(clampf(pit_marker_pos.x, 78.0, sz.x - 78.0), clampf(pit_marker_pos.y, 44.0, sz.y - 96.0))
+			var mp := Vector2(clampf(pit_marker_pos.x, 90.0, sz.x - 90.0), clampf(pit_marker_pos.y, 44.0, sz.y - 96.0))
 			var bob := sin(_pulse_t * freq * TAU) * 4.0
-			var box_r := Rect2(mp.x - 42, mp.y - 34 + bob, 84, 24)
-			draw_rect(box_r, bg_col)
-			draw_rect(box_r, urg_col, false, 2.5)
-			var m_txt := "ENTRE!" if pit_in_mouth else "BOX %dm" % int(round(pit_dist_m))
-			_draw_centered(font, Vector2(mp.x, mp.y - 17 + bob), m_txt, 11, urg_col, 3)
+			if not (pit_full and center_banner_on):
+				var box_w := 134.0 if pit_full else 84.0
+				var box_r := Rect2(mp.x - box_w * 0.5, mp.y - 34 + bob, box_w, 24)
+				draw_rect(box_r, bg_col)
+				draw_rect(box_r, urg_col, false, 2.5)
+				var m_txt := ("BOX CHEIO (%d/%d)!" % [pit_count, pit_max]) if pit_full else ("ENTRE!" if pit_in_mouth else "BOX %dm" % int(round(pit_dist_m)))
+				_draw_centered(font, Vector2(mp.x, mp.y - 17 + bob), m_txt, 10 if pit_full else 11, urg_col, 3)
 			var tri := PackedVector2Array([
 				Vector2(mp.x - 9, mp.y - 9 + bob),
 				Vector2(mp.x + 9, mp.y - 9 + bob),
@@ -310,20 +321,31 @@ func _draw() -> void:
 			])
 			draw_colored_polygon(tri_in, urg_col)
 
-		var alert_range := 340.0 if pit_urgency == 1 else (480.0 if pit_urgency == 2 else 620.0)
-		if _banner_timer <= 0.0 and (pit_in_mouth or pit_dist_m <= alert_range):
-			var bw2 := 248.0
+		if center_banner_on:
+			var bw2 := 272.0
 			var bx2 := cx - bw2 * 0.5
-			var by2 := 118.0
+			var by2 := 120.0
 			draw_rect(Rect2(bx2, by2, bw2, 36), bg_col)
 			draw_rect(Rect2(bx2, by2, bw2, 36), urg_col if blink_on else urg_col.darkened(0.35), false, 2.5)
-			var arrow_shift := fmod(_pulse_t * (5.0 + float(pit_urgency) * 3.0), 3.0)
-			var arrows := "<<<" if arrow_shift < 1.0 else ("<< " if arrow_shift < 2.0 else " <<")
+			var arrow_shift := fmod(_pulse_t * (5.0 + float(eff_urg) * 3.0), 3.0)
+			var arrows := "!!!" if pit_full else ("<<<" if arrow_shift < 1.0 else ("<< " if arrow_shift < 2.0 else " <<"))
 			_draw_outlined(font, Vector2(bx2 + 8, by2 + 17), arrows, 13, urg_col, 3)
-			var headline := "BOX RECOMENDADO" if pit_urgency == 1 else ("ENTRE NO BOX!" if pit_urgency == 2 else "BOX URGENTE!")
+			var headline := ("BOX CHEIO (%d/%d)!" % [pit_count, pit_max]) if pit_full else ("BOX RECOMENDADO" if eff_urg == 1 else ("ENTRE NO BOX!" if eff_urg == 2 else "BOX URGENTE!"))
 			_draw_centered(font, Vector2(cx + 10, by2 + 16), headline, 12, urg_col, 3)
 			var d_str := "ENTRE AGORA!" if pit_in_mouth else "%dm" % int(round(pit_dist_m))
-			_draw_centered(font, Vector2(cx + 10, by2 + 30), "%s  •  %s" % [pit_reason, d_str], 9, Color.WHITE, 2)
+			var sub_txt := ("AGUARDE NA PISTA • %s" % d_str) if pit_full else ("%s • BOX %d/%d • %s" % [pit_reason, pit_count, pit_max, d_str])
+			_draw_centered(font, Vector2(cx + 10, by2 + 30), sub_txt, 8, Color.WHITE, 2)
+
+	# 6b. Brief Rock Music Track Badge ("♫ ROLLING THUNDER 500") right-aligned below minimap
+	if song_timer > 0.0 and song_title != "":
+		var s_alpha := clampf(song_timer, 0.0, 1.0)
+		var stxt := "♫ " + song_title
+		var sw := maxf(136.0, font.get_string_size(stxt, HORIZONTAL_ALIGNMENT_LEFT, -1, 8).x + 18.0)
+		var sy := (86.0 if show_fuel else 74.0) + 80.0
+		var sr := Rect2(sz.x - 12.0 - sw, sy, sw, 18.0)
+		draw_rect(sr, Color(0.05, 0.06, 0.14, 0.84 * s_alpha))
+		draw_rect(sr, Color(1.0, 0.82, 0.18, 0.92 * s_alpha), false, 1.5)
+		_draw_centered(font, Vector2(sr.get_center().x, sr.position.y + 12.5), stxt, 8, Color(1.0, 0.94, 0.45, s_alpha), 2)
 
 	# 7. Rival Taunt Popup (placed cleanly beside CONDIÇÃO car miniature!)
 	if _rival_timer > 0.0:
