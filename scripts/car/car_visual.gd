@@ -317,24 +317,24 @@ func update_visual(delta: float, speed: float, steer: float, braking: bool, drif
 		else:
 			dmg_fire.visible = false
 
-	# Floating AI status badge (NO BOX / → BOX / DANO XX% / PNEU XX%)
+	# Floating AI status badge (IN PIT / → PIT / DMG XX% / TIRE XX%)
 	if ai_status_lbl:
 		if not show_ai_status:
 			ai_status_lbl.visible = false
 		elif pit_tag != "":
 			ai_status_lbl.visible = true
 			ai_status_lbl.text = pit_tag
-			ai_status_lbl.modulate = Color("28f0ff") if pit_tag == "NO BOX" else Color("ff9e18")
+			ai_status_lbl.modulate = Color("28f0ff") if pit_tag == "IN PIT" else Color("ff9e18")
 			ai_status_lbl.outline_modulate = Color(0.05, 0.08, 0.16)
 		elif body_hp < 0.72 or tire_hp < 0.45:
 			ai_status_lbl.visible = true
 			if body_hp <= tire_hp or body_hp < 0.55:
 				var dp := int(round(clampf(body_hp, 0.0, 1.0) * 100.0))
-				ai_status_lbl.text = "DANO %d%%" % dp
+				ai_status_lbl.text = "DMG %d%%" % dp
 				ai_status_lbl.modulate = Color("ff2820") if body_hp < 0.38 else Color("ffe028")
 			else:
 				var tp := int(round(clampf(tire_hp, 0.0, 1.0) * 100.0))
-				ai_status_lbl.text = "PNEU %d%%" % tp
+				ai_status_lbl.text = "TIRE %d%%" % tp
 				ai_status_lbl.modulate = Color("ff6818") if tire_hp < 0.28 else Color("ffe028")
 			ai_status_lbl.outline_modulate = Color(0.08, 0.02, 0.02)
 		else:

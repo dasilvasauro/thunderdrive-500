@@ -132,7 +132,7 @@ func notify_pit_full_reject() -> void:
 		Audio.sfx("ui_tick", 0.0, 0.72)
 		Haptics.crash(0.35)
 		if hud:
-			hud.show_banner("BOX CHEIO (%d/%d)!" % [MAX_PIT_CARS, MAX_PIT_CARS], "SIGA NA PISTA!", Color(1.0, 0.22, 0.16), 1.4)
+			hud.show_warning("PIT LANE FULL (%d/%d)!" % [MAX_PIT_CARS, MAX_PIT_CARS], "STAY ON TRACK!", 3, 1.6)
 
 
 func _ready() -> void:
@@ -229,13 +229,13 @@ func _ready() -> void:
 	hud.song_title = _song_title
 	hud.song_timer = _song_timer
 	if Game.mode == Game.Mode.ARCADE:
-		hud.mode_title = "ARCADE • FASE %d/%d" % [Game.track_index + 1, TrackData.TRACKS.size()]
+		hud.mode_title = "ARCADE • STAGE %d/%d" % [Game.track_index + 1, TrackData.TRACKS.size()]
 	elif Game.mode == Game.Mode.ENDURANCE:
 		hud.mode_title = "ENDURANCE 100"
 	elif Game.mode == Game.Mode.CUSTOM:
-		hud.mode_title = "PERSONALIZADO"
+		hud.mode_title = "CUSTOM RACE"
 	else:
-		hud.mode_title = "CORRIDA LIVRE"
+		hud.mode_title = "FREE RACE"
 	hud.shift_up_pressed.connect(func(): player.try_shift(1))
 	hud.shift_down_pressed.connect(func(): player.try_shift(-1))
 	hud.camera_pressed.connect(_cycle_camera)
@@ -257,7 +257,7 @@ func _ready() -> void:
 	Audio.play_music(track.def.music, 0.5)
 	if not demo_mode:
 		Audio.voice("vo_rolling")
-		hud.show_banner("LARGADA LANÇADA!", track.def.name, Color(1.0, 0.92, 0.1), 1.4)
+		hud.show_banner("ROLLING START!", track.def.name, Color(1.0, 0.92, 0.1), 1.4)
 	_last_rank = cars.size()
 
 
@@ -298,7 +298,7 @@ func _spawn_grid(grid_size: int, player_liv: Dictionary) -> void:
 		if demo_mode:
 			car.is_cpu_demo = true
 		if slot == player_slot:
-			car.setup(track, Game.car_index, player_liv, true, "PILOTO", {}, gfrac, rules)
+			car.setup(track, Game.car_index, player_liv, true, "PLAYER", {}, gfrac, rules)
 			player = car
 		elif rival_slots.has(slot):
 			var rv: Dictionary = CarsData.RIVALS[rival_slots[slot]]
@@ -349,12 +349,12 @@ func _build_demo_overlay() -> void:
 	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_demo_overlay.add_child(badge)
 
-	var title := ArcadeStyle.make_label("MODO DEMO  •  " + str(track.def.id).to_upper(), 11, Color.WHITE, Color("ffe248"), 3, true, HORIZONTAL_ALIGNMENT_LEFT)
+	var title := ArcadeStyle.make_label("DEMO MODE  •  " + str(track.def.id).to_upper(), 11, Color.WHITE, Color("ffe248"), 3, true, HORIZONTAL_ALIGNMENT_LEFT)
 	title.position = Vector2(24, 16)
 	title.size = Vector2(236, 18)
 	_demo_overlay.add_child(title)
 
-	_demo_cam_lbl = ArcadeStyle.make_label("CÂMERA: TRANSMISSÃO", 8, Color("ffd868"), Color("ff8c18"), 2, false, HORIZONTAL_ALIGNMENT_LEFT)
+	_demo_cam_lbl = ArcadeStyle.make_label("CAM: BROADCAST", 8, Color("ffd868"), Color("ff8c18"), 2, false, HORIZONTAL_ALIGNMENT_LEFT)
 	_demo_cam_lbl.position = Vector2(24, 33)
 	_demo_cam_lbl.size = Vector2(236, 16)
 	_demo_overlay.add_child(_demo_cam_lbl)
@@ -367,13 +367,13 @@ func _build_demo_overlay() -> void:
 	cr_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_demo_overlay.add_child(cr_bg)
 
-	var cr_lbl := ArcadeStyle.make_label("CRÉDITOS: %d" % Game.credits, 10, Color("ffe868"), Color("ff9218"), 2, false)
+	var cr_lbl := ArcadeStyle.make_label("CREDITS: %d" % Game.credits, 10, Color("ffe868"), Color("ff9218"), 2, false)
 	cr_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	cr_lbl.offset_left = -132; cr_lbl.offset_top = 14; cr_lbl.offset_right = -14; cr_lbl.offset_bottom = 42
 	_demo_overlay.add_child(cr_lbl)
 
 	# Pulsing centered Insert Coin CTA at bottom
-	_demo_cta_btn = ArcadeStyle.make_button("TOQUE PARA INSERIR CRÉDITOS", Vector2(360, 40),
+	_demo_cta_btn = ArcadeStyle.make_button("TAP TO INSERT CREDITS", Vector2(360, 40),
 		Color("ffb420"), Color("e05e0a"), Color("6c1802"), 13, true, true, Color("ffe868"),
 		Color.WHITE, Color("fff088"))
 	_demo_cta_btn.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
@@ -399,8 +399,8 @@ func _cycle_camera() -> void:
 		return
 	_cam_mode = (_cam_mode + 1) % 4
 	Game.settings.camera = _cam_mode
-	var names := ["PERSEGUIÇÃO", "DISTANTE", "CÂMERA CAPÔ", "PARA-CHOQUE"]
-	hud.show_banner(names[_cam_mode], "", Color.CYAN, 0.8)
+	var names := ["CHASE CAM", "FAR CAM", "HOOD CAM", "BUMPER CAM"]
+	hud.show_warning(names[_cam_mode], "", 0, 1.0)
 
 
 func _set_paused(p: bool) -> void:
@@ -468,7 +468,7 @@ func _process(delta: float) -> void:
 			Audio.sfx("beep_count", 0.0, 0.95)
 			Audio.voice("vo_get_ready")
 			Haptics.countdown_beep()
-			hud.show_banner("3", "PREPARE-SE!", Color(1.0, 0.2, 0.15), 0.85)
+			hud.show_banner("3", "GET READY!", Color(1.0, 0.2, 0.15), 0.85)
 		elif _rolling_t <= 1.7 and _rolling_stage == 1:
 			_rolling_stage = 2
 			builder.set_start_lights(2)
@@ -487,7 +487,7 @@ func _process(delta: float) -> void:
 			Audio.sfx("beep_go", 1.0)
 			Audio.voice("vo_go")
 			Haptics.green_flag()
-			hud.show_banner("VAI! VAI! VAI!", "BANDEIRA VERDE!", Color(0.2, 1.0, 0.3), 1.4)
+			hud.show_banner("GO! GO! GO!", "GREEN FLAG!", Color(0.2, 1.0, 0.3), 1.4)
 			for c in cars:
 				c.rolling_start = false
 
@@ -1082,10 +1082,10 @@ func _trigger_car_destruction(car: CarController) -> void:
 		})
 
 	if is_human:
-		_trigger_end(false, "CARRO DESTRUÍDO!")
+		_trigger_end(false, "CAR DESTROYED!")
 		_end_delay = 4.2
 	elif hud:
-		hud.show_banner("EXPLOSÃO NA PISTA!", car.driver_name + " DESTRUÍDO!", Color(1.0, 0.36, 0.10), 2.2)
+		hud.show_banner("TRACK EXPLOSION!", car.driver_name + " WRECKED!", Color(1.0, 0.36, 0.10), 2.4, true)
 
 
 func _update_explosion_fx(dt: float) -> void:
@@ -1284,7 +1284,7 @@ func _update_race_progress(dt: float) -> void:
 				best_lap_time = this_lap
 			if Game.submit_lap(Game.track_index, this_lap):
 				Audio.sfx("jingle_record", -2.0)
-				hud.show_banner("NOVO RECORDE DE VOLTA!", Game.format_time(this_lap), Color(0.3, 1.0, 0.9), 2.0)
+				hud.show_banner("NEW LAP RECORD!", Game.format_time(this_lap), Color(0.3, 1.0, 0.9), 2.0)
 		player.lap = new_lap
 		_next_cp_idx = 0
 
@@ -1295,12 +1295,12 @@ func _update_race_progress(dt: float) -> void:
 			Audio.sfx("eliminated", 0.0)
 			Audio.voice("vo_eliminated")
 			if last_car == player:
-				_trigger_end(false, "ELIMINADO!")
+				_trigger_end(false, "ELIMINATED!")
 				return
 			else:
-				hud.show_banner("ELIMINADO!", last_car.driver_name + " FORA!", Color(1.0, 0.2, 0.2), 2.0)
+				hud.show_warning("ELIMINATED!", last_car.driver_name + " IS OUT!", 3, 2.2)
 				if alive.size() - 1 == 1:
-					_trigger_end(true, "ÚLTIMO SOBREVIVENTE!")
+					_trigger_end(true, "LAST SURVIVOR!")
 					return
 
 		if bool(rules.timer_enabled) and player.lap <= total_laps:
@@ -1311,16 +1311,16 @@ func _update_race_progress(dt: float) -> void:
 
 		if player.lap > total_laps:
 			player.lap = total_laps
-			_trigger_end(true, "BANDEIRA QUADRICULADA!")
+			_trigger_end(true, "CHECKERED FLAG!")
 			return
 		elif player.lap == total_laps:
 			Audio.sfx("lap", 0.0)
 			Audio.voice("vo_final_lap")
 			Audio.sfx("crowd_cheer", -4.0)
-			hud.show_banner("ÚLTIMA VOLTA!", "ACELERE TUDO!", Color(1.0, 0.85, 0.1), 2.2)
+			hud.show_banner("FINAL LAP!", "PUSH IT TO THE LIMIT!", Color(1.0, 0.85, 0.1), 2.2)
 		else:
 			Audio.sfx("lap", -2.0)
-			hud.show_banner("VOLTA %d / %d" % [player.lap, total_laps], "VOLTA " + Game.format_time(this_lap), Color.WHITE, 1.4)
+			hud.show_banner("LAP %d / %d" % [player.lap, total_laps], "LAP " + Game.format_time(this_lap), Color.WHITE, 1.4)
 
 	if bool(rules.timer_enabled):
 		var prev_sec := int(ceil(arcade_timer))
@@ -1339,10 +1339,10 @@ func _update_race_progress(dt: float) -> void:
 				arcade_timer = minf(55.0, arcade_timer + bonus)
 				Audio.sfx("time_extend", 0.0)
 				Audio.voice("vo_time_extended")
-				hud.show_banner("TEMPO ESTENDIDO!", "+%d SEG" % int(bonus), Color(0.2, 1.0, 0.4), 1.6)
+				hud.show_banner("TIME EXTENDED!", "+%d SEC" % int(bonus), Color(0.2, 1.0, 0.4), 1.6)
 		if arcade_timer <= 0.0:
 			arcade_timer = 0.0
-			_trigger_end(false, "TEMPO ESGOTADO!")
+			_trigger_end(false, "TIME OVER!")
 
 
 func _trigger_end(won_finish: bool, headline: String) -> void:
@@ -1355,11 +1355,11 @@ func _trigger_end(won_finish: bool, headline: String) -> void:
 		Audio.sfx("crowd_cheer", -2.0)
 		Audio.voice("vo_winner" if _last_rank == 1 else "vo_checkered")
 		Haptics.checkered()
-		hud.show_banner(headline, "CHEGOU EM P%d!" % _last_rank, Color(1.0, 0.92, 0.1), 3.4)
+		hud.show_banner(headline, "FINISHED P%d!" % _last_rank, Color(1.0, 0.92, 0.1), 3.4)
 	else:
 		Audio.sfx("jingle_gameover", 0.0)
-		Audio.voice("vo_time_over" if headline == "TEMPO ESGOTADO!" else "vo_game_over")
-		hud.show_banner(headline, "TENTE NOVAMENTE!", Color(1.0, 0.2, 0.15), 3.4)
+		Audio.voice("vo_time_over" if headline == "TIME OVER!" else "vo_game_over")
+		hud.show_banner(headline, "TRY AGAIN!", Color(1.0, 0.2, 0.15), 3.4, headline == "CAR DESTROYED!")
 
 	var is_arc := (Game.mode == Game.Mode.ARCADE)
 	var total_stages := TrackData.TRACKS.size()
@@ -1533,10 +1533,10 @@ func _pick_demo_camera(idx: int) -> void:
 	var pick := clampi(_rng.randi_range(1, mini(7, sorted.size() - 1)), 0, sorted.size() - 1)
 	_demo_focus = sorted[pick]
 	var labels := [
-		"CÂMERA: TRANSMISSÃO",
-		"CÂMERA: DISPUTA 3/4",
-		"CÂMERA: HELICÓPTERO",
-		"CÂMERA: CAPÔ AÇÃO",
+		"CAM: BROADCAST",
+		"CAM: BATTLE 3/4",
+		"CAM: HELICOPTER",
+		"CAM: HOOD ACTION",
 	]
 	if _demo_cam_lbl:
 		_demo_cam_lbl.text = labels[_demo_cam_idx]
@@ -1743,11 +1743,11 @@ func _update_hud() -> void:
 		var p_reason := ""
 		if _pit_urgency > 0:
 			if fuel_on and fuel_v <= tire_v and fuel_v <= body_v:
-				p_reason = "COMBUSTÍVEL CRÍTICO!" if _pit_urgency == 3 else "COMBUSTÍVEL BAIXO"
+				p_reason = "CRITICAL FUEL!" if _pit_urgency == 3 else "LOW FUEL"
 			elif tire_v <= body_v:
-				p_reason = "PNEUS CRÍTICOS!" if _pit_urgency == 3 else "PNEUS GASTOS"
+				p_reason = "CRITICAL TIRES!" if _pit_urgency == 3 else "WORN TIRES"
 			else:
-				p_reason = "CARROCERIA CRÍTICA!" if _pit_urgency == 3 else "DANOS NO CARRO"
+				p_reason = "CRITICAL DAMAGE!" if _pit_urgency == 3 else "BODY DAMAGE"
 
 		hud.pit_urgency = _pit_urgency
 		hud.pit_reason = p_reason

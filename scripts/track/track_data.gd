@@ -7,8 +7,8 @@ const TRACKS := [
 	{
 		"id": "daytona",
 		"name": "DAYTONA TRI-OVAL",
-		"subtitle": "FASE 1 - TRI-OVAL CLÁSSICO",
-		"difficulty": "INICIANTE",
+		"subtitle": "STAGE 1 - CLASSIC TRI-OVAL",
+		"difficulty": "BEGINNER",
 		"theme": "daytona",
 		"music": "music_race5",
 		"song_title": "ROLLING THUNDER 500",
@@ -58,8 +58,8 @@ const TRACKS := [
 	{
 		"id": "oval",
 		"name": "SUNCOAST SPEEDWAY",
-		"subtitle": "FASE 2 - SPEEDWAY OVAL",
-		"difficulty": "AMADOR",
+		"subtitle": "STAGE 2 - SPEEDWAY OVAL",
+		"difficulty": "AMATEUR",
 		"theme": "day",
 		"music": "music_race1",
 		"song_title": "SUNCOAST HIGHWAY",
@@ -106,8 +106,8 @@ const TRACKS := [
 	{
 		"id": "canyon",
 		"name": "RED ROCK CANYON",
-		"subtitle": "FASE 3 - ESTRADA",
-		"difficulty": "AVANÇADO",
+		"subtitle": "STAGE 3 - ROAD COURSE",
+		"difficulty": "ADVANCED",
 		"theme": "canyon",
 		"music": "music_race2",
 		"song_title": "CANYON GALLOP",
@@ -152,8 +152,8 @@ const TRACKS := [
 	{
 		"id": "city",
 		"name": "NEON METRO GP",
-		"subtitle": "FASE 4 - RUA NOTURNA",
-		"difficulty": "EXPERIENTE",
+		"subtitle": "STAGE 4 - NIGHT STREET",
+		"difficulty": "EXPERT",
 		"theme": "night",
 		"music": "music_race3",
 		"song_title": "MIDNIGHT NEON DRIVE",
@@ -197,7 +197,7 @@ const TRACKS := [
 	{
 		"id": "super",
 		"name": "ARIZONA 500 DOME",
-		"subtitle": "FASE 5 - SUPEROVAL",
+		"subtitle": "STAGE 5 - SUPEROVAL",
 		"difficulty": "PRO",
 		"theme": "twilight",
 		"music": "music_race4",

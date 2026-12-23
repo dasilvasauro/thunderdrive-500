@@ -4,16 +4,16 @@ class_name CarsData
 # ALL cars share the exact sculpted Daytona USA stock-car geometry (model 0);
 # they differ in performance tuning and liveries (Rivals get standout paint jobs).
 const CARS := [
-	{"name": "STALLION #41", "model": 0, "desc": "CLÁSSICO EQUILIBRADO",
+	{"name": "STALLION #41", "model": 0, "desc": "BALANCED CLASSIC",
 	 "top": 318.0, "accel": 1.0, "grip": 1.0, "handling": 1.0, "mass": 1.0,
 	 "bars": [3, 3, 3, 3]},
-	{"name": "SCORPIO #77", "model": 0, "desc": "VELOCIDADE MÁXIMA",
+	{"name": "SCORPIO #77", "model": 0, "desc": "TOP SPEED",
 	 "top": 333.0, "accel": 0.92, "grip": 0.93, "handling": 0.94, "mass": 0.95,
 	 "bars": [5, 2, 2, 3]},
-	{"name": "THUNDER #42", "model": 0, "desc": "TORQUE BRUTO",
+	{"name": "THUNDER #42", "model": 0, "desc": "RAW TORQUE",
 	 "top": 313.0, "accel": 1.16, "grip": 0.97, "handling": 0.9, "mass": 1.3,
 	 "bars": [2, 5, 3, 2]},
-	{"name": "PHANTOM #01", "model": 0, "desc": "MESTRE DAS CURVAS",
+	{"name": "PHANTOM #01", "model": 0, "desc": "CORNER MASTER",
 	 "top": 314.0, "accel": 1.02, "grip": 1.1, "handling": 1.14, "mass": 0.9,
 	 "bars": [3, 3, 5, 5]},
 ]
@@ -36,22 +36,22 @@ const PLAYER_LIVERIES := [
 const RIVALS := [
 	{"name": "ROCKET RICO", "full": "RICO VALENTE", "car": 0, "liv": [0, 1, 5, 7, 7, 4, 0],
 	 "skill": 1.025, "aggr": 0.95, "portrait": 0,
-	 "taunts": ["ATÉ LOGO, NOVATO!", "LENTO DEMAIS, AMIGO!", "COME MINHA POEIRA!", "ESSA PISTA É MINHA!"]},
+	 "taunts": ["SEE YA, ROOKIE!", "TOO SLOW, PAL!", "EAT MY DUST!", "THIS TRACK IS MINE!"]},
 	{"name": "MAD DOG KRUGER", "full": "MAX KRUGER", "car": 2, "liv": [6, 4, 1, 7, 66, 15, 12],
 	 "skill": 0.975, "aggr": 1.0, "portrait": 1,
-	 "taunts": ["SAI DA FRENTE!", "VOU TE JOGAR NO MURO!", "BATE E PASSA, GAROTO!", "GRRRAAAH!"]},
+	 "taunts": ["OUTTA MY WAY!", "INTO THE WALL YOU GO!", "RUBBIN' IS RACIN', KID!", "GRRRAAAH!"]},
 	{"name": "SAKURA HAYASHI", "full": "SAKURA HAYASHI", "car": 3, "liv": [5, 9, 7, 7, 3, 13, 9],
 	 "skill": 1.042, "aggr": 0.65, "portrait": 2,
-	 "taunts": ["PRECISÃO VENCE FORÇA.", "ME ALCANÇA SE PUDER.", "BOA TENTATIVA.", "PREVISÍVEL DEMAIS."]},
+	 "taunts": ["PRECISION BEATS POWER.", "CATCH ME IF YOU CAN.", "NICE TRY.", "TOO PREDICTABLE."]},
 	{"name": "DUKE BRANNIGAN", "full": "DUKE BRANNIGAN", "car": 2, "liv": [2, 1, 5, 1, 12, 2, 6],
 	 "skill": 0.995, "aggr": 0.78, "portrait": 3,
-	 "taunts": ["SEGURA ESSE VÁCUO!", "PRO FIM DA FILA, GAROTO!", "SEGURA O CHAPÉU!", "REI DO VÁCUO!"]},
+	 "taunts": ["CATCH THIS DRAFT!", "BACK OF THE PACK, KID!", "HOLD ONTO YOUR HAT!", "KING OF THE SLIPSTREAM!"]},
 	{"name": "ICE NOVAK", "full": "VIKTOR NOVAK", "car": 1, "liv": [13, 8, 5, 7, 99, 7, 14],
 	 "skill": 1.055, "aggr": 0.85, "portrait": 4,
-	 "taunts": ["FRIO COMO GELO.", "FREIA CEDO DEMAIS.", "NADA PESSOAL.", "...PATÉTICO."]},
+	 "taunts": ["COLD AS ICE.", "BRAKING TOO EARLY.", "NOTHING PERSONAL.", "...PATHETIC."]},
 	{"name": "LUCKY JOE", "full": "JOE McCALL", "car": 3, "liv": [3, 14, 1, 3, 8, 11, 3],
 	 "skill": 0.950, "aggr": 0.80, "portrait": 5,
-	 "taunts": ["A SORTE TÁ COMIGO!", "UHUUL! LÁ VOU EU!", "TREVO NA VEIA!", "HA! TE PEGUEI!"]},
+	 "taunts": ["LUCK'S ON MY SIDE!", "WOOHOO! COMIN' THROUGH!", "FOUR-LEAF FURY!", "HA! GOTCHA!"]},
 ]
 
 const DRIVER_NAMES := [

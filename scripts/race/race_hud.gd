@@ -61,11 +61,16 @@ var elim_warning := false
 var minimap_pts: PackedVector2Array
 var car_dots: Array = [] # [{uv: Vector2, kind: int}] 0=ai, 1=rival, 2=player
 
-# Transient banners
+# Transient banners & bottom warnings
 var _banner_text := ""
 var _banner_sub := ""
 var _banner_color := Color.YELLOW
 var _banner_timer := 0.0
+var _banner_fire := false
+var _warn_text := ""
+var _warn_sub_txt := ""
+var _warn_urg := 2
+var _warn_timer := 0.0
 var _rival_name := ""
 var _rival_taunt := ""
 var _rival_portrait := 0
@@ -78,9 +83,19 @@ var _tex_gas_p: Texture2D
 var _tex_brk: Texture2D
 var _tex_brk_p: Texture2D
 var _wheel_tex: Texture2D
+var _sh_fire_text: Shader
 
 var _pause_panel: Control
 var _touch_layer: Control
+var _warn_bar: Control
+var _warn_bg: ColorRect
+var _warn_chev_l: Label
+var _warn_chev_r: Label
+var _warn_title: Label
+var _warn_sub: Label
+var _exp_banner_box: Control
+var _exp_banner_title: Label
+var _exp_banner_sub: Label
 var _gas_rect: TextureRect
 var _brk_rect: TextureRect
 var _wheel_rect: TextureRect
@@ -100,17 +115,28 @@ func _ready() -> void:
 	_tex_brk = Game.tex("pedal_brake.png", false)
 	_tex_brk_p = Game.tex("pedal_brake_pressed.png", false)
 	_wheel_tex = Game.tex("wheel_icon.png", false)
+	_sh_fire_text = load("res://shaders/fire_text.gdshader")
 	_build_touch_controls()
+	_build_bottom_warning_bar()
+	_build_fire_banner()
 	_build_pause_panel()
 	Game.settings_changed.connect(_refresh_touch_visibility)
 	_refresh_touch_visibility()
 
 
-func show_banner(text: String, sub := "", col := Color(1.0, 0.92, 0.1), dur := 1.8) -> void:
+func show_banner(text: String, sub := "", col := Color(1.0, 0.92, 0.1), dur := 1.8, fire_style := false) -> void:
 	_banner_text = text
 	_banner_sub = sub
 	_banner_color = col
 	_banner_timer = dur
+	_banner_fire = fire_style
+
+
+func show_warning(text: String, sub := "", urgency := 2, dur := 1.6) -> void:
+	_warn_text = text
+	_warn_sub_txt = sub
+	_warn_urg = urgency
+	_warn_timer = dur
 
 
 func show_rival_taunt(rname: String, taunt: String, portrait_idx: int) -> void:
@@ -123,12 +149,18 @@ func show_rival_taunt(rname: String, taunt: String, portrait_idx: int) -> void:
 func set_paused(p: bool) -> void:
 	_pause_panel.visible = p
 	_touch_layer.visible = not p
+	if _exp_banner_box and p:
+		_exp_banner_box.visible = false
 
 
 func _process(delta: float) -> void:
 	_pulse_t += delta
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
+		if _banner_timer <= 0.0:
+			_banner_fire = false
+	if _warn_timer > 0.0:
+		_warn_timer = maxf(0.0, _warn_timer - delta)
 	if _rival_timer > 0.0:
 		_rival_timer = maxf(0.0, _rival_timer - delta)
 	# Animate real metallic pedal textures & live steering wheel indicator!
@@ -140,6 +172,8 @@ func _process(delta: float) -> void:
 		_brk_rect.texture = _tex_brk_p if bp else _tex_brk
 	if _wheel_rect:
 		_wheel_rect.rotation = lerpf(_wheel_rect.rotation, Game.get_steer() * 0.85, clampf(delta * 14.0, 0.0, 1.0))
+	_update_bottom_warning()
+	_update_fire_banner()
 	queue_redraw()
 
 
@@ -163,30 +197,36 @@ func _draw() -> void:
 			var col := Color(1.0, 0.96, 0.85, intensity * 0.32) if draft_level < 0.25 else Color(0.35, 0.92, 1.0, intensity * 0.45)
 			draw_line(p0, p1, col, 1.5)
 
-	# 2. Top-Left: VOLTA & TEMPO (classic Daytona white boxed lap counter!)
-	_draw_outlined(font, Vector2(12, 18), "VOLTA", 11, Color("ffd428"), 3)
+	# 2. Top-Left: LAP & TIME (classic Daytona white boxed lap counter!)
+	_draw_outlined(font, Vector2(12, 18), "LAP", 11, Color("ffd428"), 3)
 	draw_rect(Rect2(12, 22, 54, 24), Color(0.95, 0.96, 0.98, 0.92))
 	draw_rect(Rect2(12, 22, 54, 24), Color(0.06, 0.06, 0.1), false, 2.0)
 	_draw_outlined(font, Vector2(18, 41), "%d/%d" % [lap, total_laps], 18, Color("101420"), 0)
 	_draw_outlined(font, Vector2(12, 59), Game.format_time(race_time), 12, Color.WHITE, 3)
 	if best_lap_t > 0.0:
-		_draw_outlined(font, Vector2(12, 72), "MELHOR " + Game.format_time(best_lap_t), 9, Color("48ff7c"), 2)
+		_draw_outlined(font, Vector2(12, 72), "BEST " + Game.format_time(best_lap_t), 9, Color("48ff7c"), 2)
 
 	# 3. Top-Center: Giant Daytona Timer + Curved Arc Tachometer (0..10 RPM!)
 	var cx := sz.x * 0.5
 	if show_arcade_timer:
-		var t_col := Color("ff3020") if (arcade_timer < 10.0 and fmod(_pulse_t, 0.35) < 0.18) else Color("ffd824")
+		var t_col := Color("ffd824")
+		if arcade_timer < 10.0:
+			var t_hz := 11.5 if arcade_timer <= 5.0 else 8.5
+			t_col = Color("ff2018") if fmod(_pulse_t * t_hz, 1.0) < 0.5 else Color("fff048")
 		_draw_centered(font, Vector2(cx, 32), "%02d" % maxi(0, int(ceil(arcade_timer))), 32, t_col, 5)
 	elif is_elimination:
-		var warn := elim_warning and fmod(_pulse_t, 0.3) < 0.15
-		_draw_centered(font, Vector2(cx, 20), "ELIMINAÇÃO", 12, Color("ff3020") if warn else Color("ffd824"), 3)
-		_draw_centered(font, Vector2(cx, 36), "PERIGO!" if warn else "SOBREVIVA", 15, Color("ff2828") if warn else Color("48ff7c"), 4)
+		var e_alt := elim_warning and fmod(_pulse_t * 9.0, 1.0) < 0.5
+		_draw_centered(font, Vector2(cx, 20), "ELIMINATION", 12, (Color("ff2018") if e_alt else Color("fff048")) if elim_warning else Color("ffd824"), 3)
+		_draw_centered(font, Vector2(cx, 36), "DANGER!" if elim_warning else "SURVIVE", 15, (Color("ff2018") if e_alt else Color("fff048")) if elim_warning else Color("48ff7c"), 4)
 	else:
 		_draw_centered(font, Vector2(cx, 19), mode_title, 12, Color("68e8ff"), 3)
 		if show_fuel:
-			_draw_centered(font, Vector2(cx, 34), "COMB %d%%" % int(fuel * 100.0), 13, Color("ff4830") if fuel < 0.22 else Color.WHITE, 3)
+			var f_col := Color.WHITE
+			if fuel < 0.22:
+				f_col = Color("ff2418") if fmod(_pulse_t * 8.0, 1.0) < 0.5 else Color("ffe848")
+			_draw_centered(font, Vector2(cx, 34), "FUEL %d%%" % int(fuel * 100.0), 13, f_col, 3)
 
-	# Curved Arc Tachometer (shifted cleanly below timer / COMB readout!)
+	# Curved Arc Tachometer (shifted cleanly below timer / FUEL readout!)
 	var arc_c := Vector2(cx, 146.0)
 	var arc_r := 84.0
 	var a_start := deg_to_rad(-152.0)
@@ -223,28 +263,23 @@ func _draw() -> void:
 	draw_rect(Rect2(gx - 11, 84, 22, 20), Color("ffd428"), false, 2.0)
 	_draw_centered(font, Vector2(gx, 99.5), str(gear), 14, Color("ffe228"), 3)
 
-	if spinning_out:
-		var sp_col := Color("ff2820") if fmod(_pulse_t, 0.2) < 0.1 else Color("ffe848")
-		_draw_centered(font, Vector2(cx, 114.0), ">> RODANDO! <<", 11, sp_col, 3)
-	elif spin_buildup > 0.52:
-		var sw_col := Color("ff7818") if fmod(_pulse_t, 0.24) < 0.12 else Color("ffe848")
-		_draw_centered(font, Vector2(cx, 114.0), ">> CONTRA-ESTERCE! <<", 10, sw_col, 3)
-	elif drift_boost:
-		_draw_centered(font, Vector2(cx, 114.0), ">> TURBO DRIFT! <<", 11, Color("ffd824"), 3)
+	# Positive driving cues only (warnings like SPINNING OUT / COUNTER-STEER live in bottom bar!)
+	if drift_boost:
+		_draw_centered(font, Vector2(cx, 114.0), ">> DRIFT BOOST! <<", 11, Color("ffd824"), 3)
 	elif is_drifting:
 		_draw_centered(font, Vector2(cx, 114.0), ">> DRIFT! <<", 11, Color("ff8828"), 3)
 	elif draft_level > 0.25:
-		_draw_centered(font, Vector2(cx, 114.0), ">> VÁCUO! <<", 10, Color("48f0ff"), 3)
+		_draw_centered(font, Vector2(cx, 114.0), ">> SLIPSTREAM! <<", 10, Color("48f0ff"), 3)
 
-	# 4. Top-Right: Giant Daytona neon-green POSIÇÃO counter!
+	# 4. Top-Right: Giant Daytona neon-green POSITION counter!
 	var px := sz.x - 118.0
-	_draw_centered(font, Vector2(px + 54, 15), "POSIÇÃO", 10, Color("ffd828"), 3)
+	_draw_centered(font, Vector2(px + 54, 15), "POSITION", 10, Color("ffd828"), 3)
 	var pos_col := Color("3cff42") if position_rank <= 5 else (Color("ffe028") if position_rank <= 12 else Color("ff4c24"))
 	_draw_outlined(font, Vector2(px + 4, 48), "%02d" % position_rank, 32, pos_col, 5)
 	_draw_outlined(font, Vector2(px + 60, 46), "/%d" % total_cars, 18, Color("3cff42") if position_rank <= 5 else Color.WHITE, 4)
 
 	if show_fuel:
-		_draw_cond_bar(font, Vector2(px + 10, 58), "COMB", fuel)
+		_draw_cond_bar(font, Vector2(px + 10, 58), "FUEL", fuel)
 
 	# 5. Minimap (right side, below position/fuel)
 	if minimap_pts.size() > 2:
@@ -272,69 +307,42 @@ func _draw() -> void:
 	if show_damage:
 		_draw_car_condition_widget(font, Rect2(12.0, 100.0, 66.0, 86.0))
 
-	# 6. Pit Stop Progress Bar & Multi-Tier Urgency Alerts!
+	# 6. Pit Service Progress Bar & Compact 3D Pit-Mouth Pointer (main alerts moved to bottom bar!)
 	if in_pit:
 		var bw := 220.0
 		var bx := cx - bw * 0.5
 		var by := sz.y * 0.78
 		draw_rect(Rect2(bx - 6, by - 22, bw + 12, 42), Color(0.05, 0.06, 0.12, 0.9))
 		draw_rect(Rect2(bx - 6, by - 22, bw + 12, 42), Color("ffd824"), false, 2.5)
-		_draw_centered(font, Vector2(cx, by - 5), "SERVIÇO DE BOX!", 13, Color("ffe228"), 3)
+		_draw_centered(font, Vector2(cx, by - 5), "PIT SERVICE!", 13, Color("ffe228"), 3)
 		draw_rect(Rect2(bx, by + 2, bw, 10), Color(0.18, 0.2, 0.26))
 		draw_rect(Rect2(bx, by + 2, bw * clampf(pit_progress, 0.0, 1.0), 10), Color("28ff58"))
-	elif pit_urgency >= 1 or (pit_full and (pit_in_mouth or pit_dist_m <= 280.0)):
+	elif pit_marker_visible and (pit_urgency >= 1 or (pit_full and (pit_in_mouth or pit_dist_m <= 280.0))):
 		var eff_urg := 3 if pit_full else pit_urgency
-		var freq := 2.8 if eff_urg == 1 else (5.5 if eff_urg == 2 else 10.0)
-		var blink_on := fmod(_pulse_t * freq, 1.0) < 0.65
+		var freq := 2.4 if eff_urg == 1 else (4.8 if eff_urg == 2 else 8.0)
+		var blink_on := fmod(_pulse_t * freq, 1.0) < 0.62
 		var urg_col := Color("ffd818") if eff_urg == 1 else (Color("ff6a08") if eff_urg == 2 else (Color("ff2020") if blink_on else Color("ffe868")))
 		var bg_col := Color(0.08, 0.07, 0.03, 0.88) if eff_urg == 1 else (Color(0.14, 0.05, 0.02, 0.90) if eff_urg == 2 else Color(0.24, 0.02, 0.02, 0.95))
-
-		if eff_urg == 3 and blink_on:
-			var cr := Rect2(px + 6, 72 if show_fuel else 58, 104, 12)
-			draw_rect(cr, Color(0.32, 0.02, 0.02, 0.92))
-			draw_rect(cr, Color("ff2820"), false, 1.5)
-			_draw_centered(font, Vector2(px + 58, cr.position.y + 9), ("BOX %d/%d!" % [pit_count, pit_max]) if pit_full else "BOX CRÍTICO!", 8, Color("ffe848"), 2)
-
-		var alert_range := 340.0 if eff_urg == 1 else (480.0 if eff_urg == 2 else 620.0)
-		var center_banner_on := _banner_timer <= 0.0 and (pit_in_mouth or pit_dist_m <= alert_range)
-
-		if pit_marker_visible:
-			var mp := Vector2(clampf(pit_marker_pos.x, 90.0, sz.x - 90.0), clampf(pit_marker_pos.y, 44.0, sz.y - 96.0))
-			var bob := sin(_pulse_t * freq * TAU) * 4.0
-			if not (pit_full and center_banner_on):
-				var box_w := 134.0 if pit_full else 84.0
-				var box_r := Rect2(mp.x - box_w * 0.5, mp.y - 34 + bob, box_w, 24)
-				draw_rect(box_r, bg_col)
-				draw_rect(box_r, urg_col, false, 2.5)
-				var m_txt := ("BOX CHEIO (%d/%d)!" % [pit_count, pit_max]) if pit_full else ("ENTRE!" if pit_in_mouth else "BOX %dm" % int(round(pit_dist_m)))
-				_draw_centered(font, Vector2(mp.x, mp.y - 17 + bob), m_txt, 10 if pit_full else 11, urg_col, 3)
-			var tri := PackedVector2Array([
-				Vector2(mp.x - 9, mp.y - 9 + bob),
-				Vector2(mp.x + 9, mp.y - 9 + bob),
-				Vector2(mp.x, mp.y + 4 + bob),
-			])
-			draw_colored_polygon(tri, Color(0.05, 0.05, 0.08, 0.9))
-			var tri_in := PackedVector2Array([
-				Vector2(mp.x - 6, mp.y - 8 + bob),
-				Vector2(mp.x + 6, mp.y - 8 + bob),
-				Vector2(mp.x, mp.y + 1 + bob),
-			])
-			draw_colored_polygon(tri_in, urg_col)
-
-		if center_banner_on:
-			var bw2 := 272.0
-			var bx2 := cx - bw2 * 0.5
-			var by2 := 120.0
-			draw_rect(Rect2(bx2, by2, bw2, 36), bg_col)
-			draw_rect(Rect2(bx2, by2, bw2, 36), urg_col if blink_on else urg_col.darkened(0.35), false, 2.5)
-			var arrow_shift := fmod(_pulse_t * (5.0 + float(eff_urg) * 3.0), 3.0)
-			var arrows := "!!!" if pit_full else ("<<<" if arrow_shift < 1.0 else ("<< " if arrow_shift < 2.0 else " <<"))
-			_draw_outlined(font, Vector2(bx2 + 8, by2 + 17), arrows, 13, urg_col, 3)
-			var headline := ("BOX CHEIO (%d/%d)!" % [pit_count, pit_max]) if pit_full else ("BOX RECOMENDADO" if eff_urg == 1 else ("ENTRE NO BOX!" if eff_urg == 2 else "BOX URGENTE!"))
-			_draw_centered(font, Vector2(cx + 10, by2 + 16), headline, 12, urg_col, 3)
-			var d_str := "ENTRE AGORA!" if pit_in_mouth else "%dm" % int(round(pit_dist_m))
-			var sub_txt := ("AGUARDE NA PISTA • %s" % d_str) if pit_full else ("%s • BOX %d/%d • %s" % [pit_reason, pit_count, pit_max, d_str])
-			_draw_centered(font, Vector2(cx + 10, by2 + 30), sub_txt, 8, Color.WHITE, 2)
+		var mp := Vector2(clampf(pit_marker_pos.x, 90.0, sz.x - 90.0), clampf(pit_marker_pos.y, 44.0, sz.y - 102.0))
+		var bob := sin(_pulse_t * freq * TAU) * 4.0
+		var box_w := 86.0 if pit_full else 74.0
+		var box_r := Rect2(mp.x - box_w * 0.5, mp.y - 30 + bob, box_w, 20)
+		draw_rect(box_r, bg_col)
+		draw_rect(box_r, urg_col, false, 2.0)
+		var m_txt := ("FULL %d/%d" % [pit_count, pit_max]) if pit_full else ("ENTER!" if pit_in_mouth else "PIT %dm" % int(round(pit_dist_m)))
+		_draw_centered(font, Vector2(mp.x, mp.y - 16 + bob), m_txt, 9, urg_col, 2)
+		var tri := PackedVector2Array([
+			Vector2(mp.x - 8, mp.y - 9 + bob),
+			Vector2(mp.x + 8, mp.y - 9 + bob),
+			Vector2(mp.x, mp.y + 3 + bob),
+		])
+		draw_colored_polygon(tri, Color(0.05, 0.05, 0.08, 0.9))
+		var tri_in := PackedVector2Array([
+			Vector2(mp.x - 5, mp.y - 8 + bob),
+			Vector2(mp.x + 5, mp.y - 8 + bob),
+			Vector2(mp.x, mp.y + 0.5 + bob),
+		])
+		draw_colored_polygon(tri_in, urg_col)
 
 	# 6b. Brief Rock Music Track Badge ("♫ ROLLING THUNDER 500") right-aligned below minimap
 	if song_timer > 0.0 and song_title != "":
@@ -347,7 +355,7 @@ func _draw() -> void:
 		draw_rect(sr, Color(1.0, 0.82, 0.18, 0.92 * s_alpha), false, 1.5)
 		_draw_centered(font, Vector2(sr.get_center().x, sr.position.y + 12.5), stxt, 8, Color(1.0, 0.94, 0.45, s_alpha), 2)
 
-	# 7. Rival Taunt Popup (placed cleanly beside CONDIÇÃO car miniature!)
+	# 7. Rival Taunt Popup (placed cleanly beside CONDITION car miniature!)
 	if _rival_timer > 0.0:
 		var rx := 84.0 if show_damage else 12.0
 		var ry := 100.0
@@ -360,8 +368,8 @@ func _draw() -> void:
 		var tfont: Font = Game.condensed_font if Game.condensed_font else pfont
 		_draw_outlined(tfont, Vector2(rx + 50, ry + 36), _rival_taunt, 10, Color.WHITE, 2)
 
-	# 8. Center Arcade Banner
-	if _banner_timer > 0.0:
+	# 8. Center Arcade Banner (fire_style banners are rendered via _exp_banner_box shader!)
+	if _banner_timer > 0.0 and not _banner_fire:
 		var blink := fmod(_pulse_t, 0.24) < 0.16 or _banner_timer > 0.5
 		if blink:
 			_draw_centered(font, Vector2(cx, sz.y * 0.42), _banner_text, 26, _banner_color, 5)
@@ -370,20 +378,21 @@ func _draw() -> void:
 
 
 func _dmg_col(v: float) -> Color:
-	if v > 0.68:
+	if v > 0.65:
 		return Color("28f858")
-	if v > 0.38:
-		return Color("ffe020")
-	if v > 0.18:
-		return Color("ff7418")
-	return Color("ff2020") if fmod(_pulse_t * 7.5, 1.0) < 0.55 else Color("ff9090")
+	if v > 0.35:
+		# Slow blink: bright yellow <-> dark translucent yellow
+		return Color("ffe020", 1.0) if fmod(_pulse_t * 1.75, 1.0) < 0.56 else Color("785c08", 0.38)
+	# Fast blink: vivid red <-> dark translucent red
+	return Color("ff2020", 1.0) if fmod(_pulse_t * 8.5, 1.0) < 0.52 else Color("680808", 0.32)
 
 
 func _draw_car_condition_widget(font: Font, r: Rect2) -> void:
 	draw_rect(r, Color(0.04, 0.06, 0.12, 0.72))
 
-	# Crisp Daytona-style corner L-brackets
-	var bc := Color("b8f0ff")
+	# Crisp Daytona-style corner L-brackets tinted by worst condition state
+	var min_cond := minf(body_health, minf(tire_health, minf(dmg_front, minf(dmg_rear, minf(dmg_left, dmg_right)))))
+	var bc := Color("b8f0ff") if min_cond > 0.65 else _dmg_col(min_cond)
 	var bl := 9.0
 	var bw := 2.0
 	var x0 := r.position.x
@@ -399,7 +408,7 @@ func _draw_car_condition_widget(font: Font, r: Rect2) -> void:
 	draw_line(Vector2(x1, y1), Vector2(x1 - bl, y1), bc, bw)
 	draw_line(Vector2(x1, y1), Vector2(x1, y1 - bl), bc, bw)
 
-	_draw_centered(font, Vector2(r.get_center().x, y0 + 13.0), "CONDIÇÃO", 8, Color("d8f4ff"), 2)
+	_draw_centered(font, Vector2(r.get_center().x, y0 + 13.0), "CONDITION", 8, Color("d8f4ff"), 2)
 
 	# Top-down NASCAR stock car vector silhouette (front UP)
 	var cc := Vector2(r.get_center().x, y0 + 50.0)
@@ -534,8 +543,8 @@ func _build_touch_controls() -> void:
 	_wheel_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_wheel_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_wheel_rect.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_wheel_rect.offset_left = -22; _wheel_rect.offset_top = -48; _wheel_rect.offset_right = 22; _wheel_rect.offset_bottom = -4
-	_wheel_rect.pivot_offset = Vector2(22, 22)
+	_wheel_rect.offset_left = -17; _wheel_rect.offset_top = -38; _wheel_rect.offset_right = 17; _wheel_rect.offset_bottom = -4
+	_wheel_rect.pivot_offset = Vector2(17, 17)
 	_wheel_rect.modulate = Color(1, 1, 1, 0.72)
 	_wheel_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_touch_layer.add_child(_wheel_rect)
@@ -643,6 +652,228 @@ func _recompute_touch_axes() -> void:
 	Game.touch_steer = clampf(st, -1.0, 1.0)
 
 
+func _build_bottom_warning_bar() -> void:
+	_warn_bar = Control.new()
+	_warn_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_warn_bar.offset_left = -136; _warn_bar.offset_top = -76; _warn_bar.offset_right = 136; _warn_bar.offset_bottom = -42
+	_warn_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_warn_bar.visible = false
+	_touch_layer.add_child(_warn_bar)
+
+	_warn_bg = ArcadeStyle.make_panel(Vector2(272, 34), Color("28100c"), Color("140608"), Color("080204"), false, true, Color("ff3020"))
+	_warn_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_warn_bg.modulate.a = 0.92
+	_warn_bar.add_child(_warn_bg)
+
+	_warn_chev_l = ArcadeStyle.make_label("!", 12, Color.WHITE, Color("ffe028"), 3, true)
+	_warn_chev_l.position = Vector2(6, 3)
+	_warn_chev_l.size = Vector2(18, 28)
+	_warn_bar.add_child(_warn_chev_l)
+
+	_warn_chev_r = ArcadeStyle.make_label("!", 12, Color.WHITE, Color("ffe028"), 3, true)
+	_warn_chev_r.position = Vector2(248, 3)
+	_warn_chev_r.size = Vector2(18, 28)
+	_warn_bar.add_child(_warn_chev_r)
+
+	_warn_title = ArcadeStyle.make_label("", 11, Color.WHITE, Color("ffd824"), 3, true)
+	_warn_title.position = Vector2(26, 3)
+	_warn_title.size = Vector2(220, 15)
+	_warn_bar.add_child(_warn_title)
+
+	_warn_sub = ArcadeStyle.make_label("", 8, Color("f0f6ff"), Color("a8ccff"), 2, false)
+	_warn_sub.position = Vector2(20, 17)
+	_warn_sub.size = Vector2(232, 13)
+	_warn_bar.add_child(_warn_sub)
+
+
+func _update_bottom_warning() -> void:
+	if _warn_bar == null:
+		return
+	if in_pit:
+		_warn_bar.visible = false
+		return
+
+	var active := false
+	var w_title := ""
+	var w_sub := ""
+	var urg := 0
+
+	var pit_alert_range := 340.0 if (not pit_full and pit_urgency == 1) else (480.0 if (not pit_full and pit_urgency == 2) else 620.0)
+	var pit_should_show := (pit_urgency >= 1 and (pit_in_mouth or pit_dist_m <= pit_alert_range)) or (pit_full and (pit_in_mouth or pit_dist_m <= 280.0))
+
+	if _warn_timer > 0.0:
+		active = true
+		w_title = _warn_text
+		w_sub = _warn_sub_txt
+		urg = _warn_urg
+	elif spinning_out:
+		active = true
+		w_title = "SPINNING OUT!"
+		w_sub = "COUNTER-STEER TO RECOVER!"
+		urg = 3
+	elif spin_buildup > 0.52:
+		active = true
+		w_title = "COUNTER-STEER!"
+		w_sub = "HOLD THE DRIFT!"
+		urg = 2
+	elif pit_should_show:
+		active = true
+		var d_str := "ENTER NOW!" if pit_in_mouth else "%dm" % int(round(pit_dist_m))
+		if pit_full:
+			w_title = "PIT FULL (%d/%d)!" % [pit_count, pit_max]
+			w_sub = "STAY ON TRACK • %s" % d_str
+			urg = 3
+		elif pit_urgency == 1:
+			w_title = "PIT RECOMMENDED"
+			w_sub = "%s • PIT %d/%d • %s" % [pit_reason, pit_count, pit_max, d_str]
+			urg = 1
+		elif pit_urgency == 2:
+			w_title = "BOX NOW!"
+			w_sub = "%s • PIT %d/%d • %s" % [pit_reason, pit_count, pit_max, d_str]
+			urg = 2
+		else:
+			w_title = "PIT URGENT!"
+			w_sub = "%s • PIT %d/%d • %s" % [pit_reason, pit_count, pit_max, d_str]
+			urg = 3
+	elif is_elimination and elim_warning:
+		active = true
+		w_title = "ELIMINATION DANGER!"
+		w_sub = "OVERTAKE BEFORE THE LINE!"
+		urg = 3
+
+	_warn_bar.visible = active
+	if not active:
+		return
+
+	var c_top := Color("123254")
+	var c_mid := Color("0a1e38")
+	var c_bot := Color("060e1e")
+	var glow := Color("3ce8ff")
+	var t_top := Color("ffffff")
+	var t_bot := Color("3ce8ff")
+	var freq := 0.0
+	var ch_txt := "•"
+
+	if urg == 1:
+		c_top = Color("3c3008"); c_mid = Color("221804"); c_bot = Color("100c02")
+		glow = Color("ffd824"); t_top = Color("ffffff"); t_bot = Color("ffd824")
+		freq = 2.4; ch_txt = "!"
+	elif urg == 2:
+		c_top = Color("461e08"); c_mid = Color("281004"); c_bot = Color("140602")
+		glow = Color("ff7c18"); t_top = Color("fff0a8"); t_bot = Color("ff6408")
+		freq = 4.8; ch_txt = "<<"
+	elif urg >= 3:
+		c_top = Color("4a0a0c"); c_mid = Color("2a0406"); c_bot = Color("140204")
+		glow = Color("ff241c"); t_top = Color("fff088"); t_bot = Color("ff2018")
+		freq = 7.5; ch_txt = "!!"
+
+	var blink_hi := true
+	if freq > 0.0:
+		blink_hi = fmod(_pulse_t * freq, 1.0) < 0.56
+
+	if _warn_bg.material is ShaderMaterial:
+		var bm := _warn_bg.material as ShaderMaterial
+		bm.set_shader_parameter("col_top", c_top)
+		bm.set_shader_parameter("col_mid", c_mid)
+		bm.set_shader_parameter("col_bot", c_bot)
+		bm.set_shader_parameter("glow_col", glow if blink_hi else glow.darkened(0.55))
+
+	if _warn_title.material is ShaderMaterial:
+		var tm := _warn_title.material as ShaderMaterial
+		tm.set_shader_parameter("fill_top", t_top if blink_hi else t_top.darkened(0.32))
+		tm.set_shader_parameter("fill_bot", t_bot if blink_hi else t_bot.darkened(0.32))
+
+	_warn_title.text = w_title
+	_warn_title.modulate.a = 1.0 if blink_hi else 0.45
+	_warn_chev_l.text = ch_txt
+	_warn_chev_r.text = ch_txt
+	_warn_chev_l.modulate.a = 1.0 if blink_hi else 0.30
+	_warn_chev_r.modulate.a = 1.0 if blink_hi else 0.30
+
+	if w_sub == "":
+		_warn_title.position = Vector2(26, 8)
+		_warn_title.size = Vector2(220, 18)
+		_warn_sub.visible = false
+	else:
+		_warn_title.position = Vector2(26, 3)
+		_warn_title.size = Vector2(220, 15)
+		_warn_sub.visible = true
+		_warn_sub.text = w_sub
+
+
+func _build_fire_banner() -> void:
+	_exp_banner_box = Control.new()
+	_exp_banner_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_exp_banner_box.offset_top = 114; _exp_banner_box.offset_bottom = 186
+	_exp_banner_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exp_banner_box.visible = false
+	add_child(_exp_banner_box)
+
+	var fnt: Font = Game.arcade_font if Game.arcade_font else Game.pixel_font
+
+	_exp_banner_title = Label.new()
+	_exp_banner_title.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_exp_banner_title.offset_top = 0; _exp_banner_title.offset_bottom = 42
+	_exp_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_exp_banner_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_exp_banner_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exp_banner_title.add_theme_font_override("font", fnt)
+	_exp_banner_title.add_theme_font_size_override("font_size", 28)
+	_exp_banner_title.add_theme_color_override("font_color", Color.WHITE)
+	_exp_banner_title.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.02))
+	_exp_banner_title.add_theme_constant_override("outline_size", 7)
+	_exp_banner_title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.88))
+	_exp_banner_title.add_theme_constant_override("shadow_offset_x", 3)
+	_exp_banner_title.add_theme_constant_override("shadow_offset_y", 3)
+	var m_title := ShaderMaterial.new()
+	m_title.shader = _sh_fire_text
+	m_title.set_shader_parameter("y_min", 6.0)
+	m_title.set_shader_parameter("y_max", 36.0)
+	m_title.set_shader_parameter("speed", 6.5)
+	m_title.set_shader_parameter("pixel_steps", 8.0)
+	_exp_banner_title.material = m_title
+	_exp_banner_box.add_child(_exp_banner_title)
+
+	_exp_banner_sub = Label.new()
+	_exp_banner_sub.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	_exp_banner_sub.offset_top = 40; _exp_banner_sub.offset_bottom = 64
+	_exp_banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_exp_banner_sub.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_exp_banner_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_exp_banner_sub.add_theme_font_override("font", fnt)
+	_exp_banner_sub.add_theme_font_size_override("font_size", 13)
+	_exp_banner_sub.add_theme_color_override("font_color", Color.WHITE)
+	_exp_banner_sub.add_theme_color_override("font_outline_color", Color(0.05, 0.02, 0.02))
+	_exp_banner_sub.add_theme_constant_override("outline_size", 4)
+	_exp_banner_sub.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.85))
+	_exp_banner_sub.add_theme_constant_override("shadow_offset_x", 2)
+	_exp_banner_sub.add_theme_constant_override("shadow_offset_y", 2)
+	var m_sub := ShaderMaterial.new()
+	m_sub.shader = _sh_fire_text
+	m_sub.set_shader_parameter("y_min", 4.0)
+	m_sub.set_shader_parameter("y_max", 20.0)
+	m_sub.set_shader_parameter("speed", 5.2)
+	m_sub.set_shader_parameter("pixel_steps", 8.0)
+	_exp_banner_sub.material = m_sub
+	_exp_banner_box.add_child(_exp_banner_sub)
+
+
+func _update_fire_banner() -> void:
+	if _exp_banner_box == null:
+		return
+	var show := (_banner_timer > 0.0) and _banner_fire and (not (_pause_panel and _pause_panel.visible))
+	if show and _banner_timer <= 0.4:
+		show = fmod(_pulse_t * 10.0, 1.0) < 0.62
+	_exp_banner_box.visible = show
+	if show:
+		_exp_banner_box.pivot_offset = _exp_banner_box.size * 0.5
+		var sc := 1.0 + sin(_pulse_t * 14.0) * 0.025
+		_exp_banner_box.scale = Vector2(sc, sc)
+		_exp_banner_title.text = _banner_text
+		_exp_banner_sub.text = _banner_sub
+		_exp_banner_sub.visible = (_banner_sub != "")
+
+
 func _build_pause_panel() -> void:
 	_pause_panel = ColorRect.new()
 	_pause_panel.color = Color(0, 0, 0, 0.72)
@@ -661,13 +892,13 @@ func _build_pause_panel() -> void:
 	box.add_theme_constant_override("separation", 8)
 	_pause_panel.add_child(box)
 
-	var title := ArcadeStyle.make_label("PAUSADO", 20, Color.WHITE, Color("ffd824"), 4, true)
+	var title := ArcadeStyle.make_label("PAUSED", 20, Color.WHITE, Color("ffd824"), 4, true)
 	box.add_child(title)
 
-	for pair in [["CONTINUAR", func(): resume_pressed.emit()],
-			["CALIBRAR SENSOR", func(): Game.calibrate_tilt(); show_banner("SENSOR CALIBRADO", "", Color.CYAN, 1.0)],
-			["REINICIAR CORRIDA", func(): restart_pressed.emit()],
-			["SAIR AO MENU", func(): quit_pressed.emit()]]:
+	for pair in [["RESUME", func(): resume_pressed.emit()],
+			["CALIBRATE TILT", func(): Game.calibrate_tilt(); show_warning("TILT CALIBRATED", "", 0, 1.2)],
+			["RESTART RACE", func(): restart_pressed.emit()],
+			["QUIT TO MENU", func(): quit_pressed.emit()]]:
 		var b := ArcadeStyle.make_button(pair[0], Vector2(224, 30), Color("2c64e8"), Color("123298"), Color("08164c"), 11, true)
 		b.pressed.connect(pair[1])
 		box.add_child(b)

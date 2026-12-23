@@ -25,7 +25,7 @@ var is_player := false
 var is_cpu_demo := false
 var is_rival := false
 var rival_data: Dictionary = {}
-var driver_name := "PILOTO"
+var driver_name := "PLAYER"
 var car_index := 0
 
 # Track progress & position
@@ -745,9 +745,9 @@ func _sync_transform(delta: float, steer_v: float, braking: bool, lift_y: float,
 	var pit_tag := ""
 	if (not is_player or is_cpu_demo):
 		if in_pit:
-			pit_tag = "NO BOX"
+			pit_tag = "IN PIT"
 		elif _ai_wants_pit:
-			pit_tag = "→ BOX"
+			pit_tag = "→ PIT"
 	visual.update_visual(delta, speed, steer_v, braking, tire_smoke, roll, pitch, lift_y, backfire_t,
 		body_health, tire_health, pit_tag)
 
