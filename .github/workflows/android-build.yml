@@ -49,9 +49,14 @@ jobs:
           mv /tmp/templates_raw/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
 
       - name: Configure Android SDK & Debug Keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
           mkdir -p ~/.config/godot ~/.android build
-          if [ ! -f ~/.android/debug.keystore ]; then
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "Restored persistent debug keystore from repository secret."
+          elif [ ! -f ~/.android/debug.keystore ]; then
             keytool -genkey -v -keystore ~/.android/debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -72,6 +77,8 @@ jobs:
           /tmp/godot-bin/godot --headless --path . --import --quit
           /tmp/godot-bin/godot --headless --path . --export-debug "Android" build/Arizona500.apk
           ls -lh build/Arizona500.apk
+          APKSIGNER=$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --verbose --print-certs build/Arizona500.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

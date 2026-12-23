@@ -568,7 +568,7 @@ func _build_disclaimer() -> void:
 	var body := Label.new()
 	body.text = (
 		"THIS GAME WAS BUILT THROUGH VIBE-CODING\n"
-		+ "AND IS CURRENTLY IN ALPHA (v0.7.0-alpha).\n\n"
+		+ "AND IS CURRENTLY IN ALPHA (v0.7.1-alpha).\n\n"
 		+ "IT MAY CONTAIN ERRORS, BUGS, AND VISUAL\n"
 		+ "OR PHYSICS GLITCHES STILL BEING MAPPED.\n\n"
 		+ "THANKS FOR TESTING ARIZONA 500!"
